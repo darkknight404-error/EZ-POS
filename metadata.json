@@ -1,0 +1,10 @@
+{
+  "name": "EZ POS - Sistem Kasir Pintar",
+  "description": "Aplikasi kasir Point of Sale (POS) Android/Tablet PWA dengan multi-kasir PIN, meja, struk thermal 58mm/80mm, PDF, kontrol OTP, Back Office, dan sinkronisasi Google Sheets.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

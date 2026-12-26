@@ -1,0 +1,457 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Global Hardened Primitives ===
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    function hasParentOutlet(ownerId) {
+      return exists(/databases/$(database)/documents/outlets/$(ownerId))
+        && get(/databases/$(database)/documents/outlets/$(ownerId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidBusinessType(val) {
+      return val is string && val in ['fnb', 'retail', 'toko_umum', 'jasa', 'percetakan'];
+    }
+
+    function isValidSectionId(sectionId) {
+      return sectionId is string && sectionId in [
+        'settings',
+        'products',
+        'products_by_business',
+        'ingredients',
+        'tables',
+        'users',
+        'customers',
+        'finance',
+        'promos',
+        'employees',
+        'printer_areas',
+        'stock_movements',
+        'attendance',
+        'approvals',
+        'deposit_tx',
+        'point_tx',
+        'logs'
+      ];
+    }
+
+    // === Validation Blueprints ===
+    function isValidOutletMeta(data, ownerId) {
+      return data.ownerId is string
+        && data.ownerId == ownerId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.outletName is string
+        && data.outletName.size() >= 1
+        && data.outletName.size() <= 120
+        && isValidBusinessType(data.businessType)
+        && data.schemaVersion is int
+        && data.schemaVersion >= 1
+        && data.schemaVersion <= 10
+        && data.updatedByDevice is string
+        && data.updatedByDevice.size() >= 1
+        && data.updatedByDevice.size() <= 128
+        && data.revision is int
+        && data.revision >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOutletSection(data, ownerId, sectionId) {
+      return data.ownerId is string
+        && data.ownerId == ownerId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.sectionId is string
+        && data.sectionId == sectionId
+        && isValidSectionId(data.sectionId)
+        && data.payload is map
+        && data.payload.size() <= 50
+        && data.clientId is string
+        && data.clientId.size() >= 1
+        && data.clientId.size() <= 128
+        && data.revision is int
+        && data.revision >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOutletOrder(data, ownerId, orderId) {
+      return data.ownerId is string
+        && data.ownerId == ownerId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.orderId is string
+        && data.orderId == orderId
+        && isValidId(data.orderId)
+        && data.orderNumber is string
+        && data.orderNumber.size() <= 64
+        && data.status is string
+        && data.status in ['open', 'paid', 'voided']
+        && (data.total is int || data.total is float)
+        && data.total >= 0
+        && data.orderCreatedAtIso is string
+        && data.orderCreatedAtIso.size() >= 1
+        && data.orderCreatedAtIso.size() <= 64
+        && data.data is map
+        && data.data.size() <= 100
+        && data.clientId is string
+        && data.clientId.size() >= 1
+        && data.clientId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOutletShift(data, ownerId, shiftId) {
+      return data.ownerId is string
+        && data.ownerId == ownerId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.shiftId is string
+        && data.shiftId == shiftId
+        && isValidId(data.shiftId)
+        && data.status is string
+        && data.status in ['open', 'closed']
+        && data.openedAtIso is string
+        && data.openedAtIso.size() >= 1
+        && data.openedAtIso.size() <= 64
+        && data.data is map
+        && data.data.size() <= 80
+        && data.clientId is string
+        && data.clientId.size() >= 1
+        && data.clientId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOutletExpense(data, ownerId, expenseId) {
+      return data.ownerId is string
+        && data.ownerId == ownerId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.expenseId is string
+        && data.expenseId == expenseId
+        && isValidId(data.expenseId)
+        && (data.amount is int || data.amount is float)
+        && data.amount >= 0
+        && data.createdAtIso is string
+        && data.createdAtIso.size() >= 1
+        && data.createdAtIso.size() <= 64
+        && data.data is map
+        && data.data.size() <= 50
+        && data.clientId is string
+        && data.clientId.size() >= 1
+        && data.clientId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // === Outlet Root Document ===
+    match /outlets/{ownerId} {
+      allow get: if isSignedIn() && isValidId(ownerId) && request.auth.uid == ownerId;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isOwner(ownerId)
+        && isValidId(ownerId)
+        && incoming().keys().hasAll([
+          'ownerId',
+          'outletName',
+          'businessType',
+          'schemaVersion',
+          'updatedByDevice',
+          'revision',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId',
+          'outletName',
+          'businessType',
+          'schemaVersion',
+          'updatedByDevice',
+          'revision',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidOutletMeta(incoming(), ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(ownerId)
+        && isValidId(ownerId)
+        && isValidOutletMeta(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'outletName',
+          'businessType',
+          'schemaVersion',
+          'updatedByDevice',
+          'revision',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // === Outlet Sections ===
+      match /sections/{sectionId} {
+        allow get: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(sectionId)
+          && hasParentOutlet(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(sectionId)
+          && incoming().keys().hasAll([
+            'ownerId',
+            'sectionId',
+            'payload',
+            'clientId',
+            'revision',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId',
+            'sectionId',
+            'payload',
+            'clientId',
+            'revision',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidOutletSection(incoming(), ownerId, sectionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentOutlet(ownerId);
+
+        allow update: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(sectionId)
+          && isValidOutletSection(incoming(), ownerId, sectionId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().sectionId == existing().sectionId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'payload',
+            'clientId',
+            'revision',
+            'updatedAt'
+          ])
+          && hasParentOutlet(ownerId);
+
+        allow delete: if false;
+      }
+
+      // === Outlet Orders ===
+      match /orders/{orderId} {
+        allow get: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(orderId)
+          && hasParentOutlet(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(orderId)
+          && incoming().keys().hasAll([
+            'ownerId',
+            'orderId',
+            'orderNumber',
+            'status',
+            'total',
+            'orderCreatedAtIso',
+            'data',
+            'clientId',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId',
+            'orderId',
+            'orderNumber',
+            'status',
+            'total',
+            'orderCreatedAtIso',
+            'data',
+            'clientId',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidOutletOrder(incoming(), ownerId, orderId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentOutlet(ownerId);
+
+        allow update: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(orderId)
+          && isValidOutletOrder(incoming(), ownerId, orderId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().orderId == existing().orderId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'orderNumber',
+            'status',
+            'total',
+            'orderCreatedAtIso',
+            'data',
+            'clientId',
+            'updatedAt'
+          ])
+          && hasParentOutlet(ownerId);
+
+        allow delete: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(orderId)
+          && hasParentOutlet(ownerId);
+      }
+
+      // === Outlet Shifts ===
+      match /shifts/{shiftId} {
+        allow get: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(shiftId)
+          && hasParentOutlet(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(shiftId)
+          && incoming().keys().hasAll([
+            'ownerId',
+            'shiftId',
+            'status',
+            'openedAtIso',
+            'data',
+            'clientId',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId',
+            'shiftId',
+            'status',
+            'openedAtIso',
+            'data',
+            'clientId',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidOutletShift(incoming(), ownerId, shiftId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentOutlet(ownerId);
+
+        allow update: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(shiftId)
+          && isValidOutletShift(incoming(), ownerId, shiftId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().shiftId == existing().shiftId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'openedAtIso',
+            'data',
+            'clientId',
+            'updatedAt'
+          ])
+          && hasParentOutlet(ownerId);
+
+        allow delete: if false;
+      }
+
+      // === Outlet Expenses ===
+      match /expenses/{expenseId} {
+        allow get: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(expenseId)
+          && hasParentOutlet(ownerId);
+        allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(expenseId)
+          && incoming().keys().hasAll([
+            'ownerId',
+            'expenseId',
+            'amount',
+            'createdAtIso',
+            'data',
+            'clientId',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId',
+            'expenseId',
+            'amount',
+            'createdAtIso',
+            'data',
+            'clientId',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidOutletExpense(incoming(), ownerId, expenseId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentOutlet(ownerId);
+
+        allow update: if isOwner(ownerId)
+          && isValidId(ownerId)
+          && isValidId(expenseId)
+          && isValidOutletExpense(incoming(), ownerId, expenseId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().expenseId == existing().expenseId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'amount',
+            'createdAtIso',
+            'data',
+            'clientId',
+            'updatedAt'
+          ])
+          && hasParentOutlet(ownerId);
+
+        allow delete: if isOwner(ownerId)
+          && isValidId(expenseId)
+          && isValidId(ownerId)
+          && hasParentOutlet(ownerId);
+      }
+    }
+  }
+}

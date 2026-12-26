@@ -1,0 +1,130 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+
+  .font-mono-num {
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom sleek scrollbars for touch & desktop POS */
+.pos-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  will-change: scroll-position;
+}
+
+.pos-cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 190px;
+}
+
+.pos-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.pos-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.pos-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+.pos-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.6);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Thermal Receipt & Sales Summary Browser Print Rules */
+@media print {
+  @page {
+    margin: 6mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  body:not([data-print-target="sales-summary"]):not([data-print-target="table-qr"]) #thermal-receipt-print,
+  body:not([data-print-target="sales-summary"]):not([data-print-target="table-qr"]) #thermal-receipt-print * {
+    visibility: visible !important;
+  }
+
+  body:not([data-print-target="sales-summary"]):not([data-print-target="table-qr"]) #thermal-receipt-print {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  body[data-print-target="sales-summary"] #sales-summary-print,
+  body[data-print-target="sales-summary"] #sales-summary-print * {
+    visibility: visible !important;
+  }
+
+  body[data-print-target="sales-summary"] #sales-summary-print {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 8mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  body[data-print-target="table-qr"] #table-qr-print,
+  body[data-print-target="table-qr"] #table-qr-print * {
+    visibility: visible !important;
+  }
+
+  body[data-print-target="table-qr"] #table-qr-print {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 6mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

@@ -1,0 +1,76 @@
+export interface DiscoveredPrinterHost {
+  ip: string;
+  port: number;
+  label: string;
+}
+
+export async function discoverNetworkPrinters(options?: {
+  existingIps?: Array<{ ip: string; port?: number; label?: string }>;
+}): Promise<{
+  ok: boolean;
+  printers: DiscoveredPrinterHost[];
+  message: string;
+}> {
+  const found = new Map<string, DiscoveredPrinterHost>();
+
+  if (options?.existingIps) {
+    for (const item of options.existingIps) {
+      const cleanIp = (item.ip || '').trim();
+      if (!cleanIp) continue;
+      const port = item.port || 9100;
+      found.set(`${cleanIp}:${port}`, {
+        ip: cleanIp,
+        port,
+        label: item.label ? `${cleanIp}:${port} (${item.label})` : `${cleanIp}:${port}`,
+      });
+    }
+  }
+
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 6500) : null;
+    const res = await fetch('/api/printers/scan', {
+      signal: ctrl?.signal,
+    });
+    if (timer) clearTimeout(timer);
+    if (res.ok) {
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        printers?: Array<{ ip: string; port: number; source?: string }>;
+        subnet?: string;
+      } | null;
+      if (data?.printers && Array.isArray(data.printers)) {
+        for (const p of data.printers) {
+          if (!p?.ip) continue;
+          const port = p.port || 9100;
+          found.set(`${p.ip}:${port}`, {
+            ip: p.ip,
+            port,
+            label: p.source ? `${p.ip}:${port} (${p.source})` : `${p.ip}:${port}`,
+          });
+        }
+      }
+      const list = Array.from(found.values());
+      return {
+        ok: true,
+        printers: list,
+        message:
+          list.length > 0
+            ? `Ditemukan ${list.length} alamat IP printer di jaringan lokal${data?.subnet ? ` (${data.subnet})` : ''}.`
+            : `Pemindaian selesai${data?.subnet ? ` pada ${data.subnet}` : ''}. Tidak ada printer port 9100 aktif terdeteksi; silakan ketik IP printer secara manual.`,
+      };
+    }
+  } catch {
+    // Fallback when running without backend LAN scan access
+  }
+
+  const fallbackList = Array.from(found.values());
+  return {
+    ok: fallbackList.length > 0,
+    printers: fallbackList,
+    message:
+      fallbackList.length > 0
+        ? `Menampilkan ${fallbackList.length} IP printer tersimpan.`
+        : 'Tidak dapat memindai LAN dari browser ini. Masukkan IP printer jaringan (contoh: 192.168.1.100).',
+  };
+}

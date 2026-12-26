@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      (function () {
+        function ensureWritableFetch(target) {
+          if (!target) return;
+          try {
+            var d = Object.getOwnPropertyDescriptor(target, 'fetch');
+            if (d) {
+              if (d.configurable && ((d.get && !d.set) || ('writable' in d && !d.writable))) {
+                var origGet = d.get;
+                var origVal = 'value' in d ? d.value : undefined;
+                var overrideFetch;
+                var hasOverride = false;
+                Object.defineProperty(target, 'fetch', {
+                  get: function () {
+                    if (hasOverride) return overrideFetch;
+                    return origGet ? origGet.call(this) : origVal;
+                  },
+                  set: function (fn) {
+                    overrideFetch = fn;
+                    hasOverride = true;
+                  },
+                  configurable: true,
+                  enumerable: d.enumerable !== false,
+                });
+              }
+              return;
+            }
+
+            // No own descriptor: check prototype chain for getter-only or non-writable fetch
+            var proto = Object.getPrototypeOf(target);
+            var protoDesc = null;
+            while (proto) {
+              protoDesc = Object.getOwnPropertyDescriptor(proto, 'fetch');
+              if (protoDesc) break;
+              proto = Object.getPrototypeOf(proto);
+            }
+
+            if (protoDesc && ((protoDesc.get && !protoDesc.set) || ('writable' in protoDesc && !protoDesc.writable))) {
+              var fallbackFetch = typeof target.fetch === 'function' ? target.fetch.bind(target) : undefined;
+              Object.defineProperty(target, 'fetch', {
+                value: fallbackFetch,
+                writable: true,
+                enumerable: protoDesc.enumerable !== false,
+                configurable: true,
+              });
+            }
+          } catch (e) {}
+        }
+
+        try {
+          if (typeof Window !== 'undefined' && Window.prototype) {
+            ensureWritableFetch(Window.prototype);
+          }
+          ensureWritableFetch(window);
+          if (typeof self !== 'undefined' && self !== window) {
+            ensureWritableFetch(self);
+          }
+          if (typeof globalThis !== 'undefined' && globalThis !== window) {
+            ensureWritableFetch(globalThis);
+          }
+        } catch (e) {}
+
+        function isExtensionFetchError(filename, message, stack) {
+          var fileStr = typeof filename === 'string' ? filename : '';
+          var msgStr = typeof message === 'string' ? message : '';
+          var stackStr = typeof stack === 'string' ? stack : '';
+          var fromExt =
+            fileStr.indexOf('chrome-extension://') === 0 ||
+            fileStr.indexOf('moz-extension://') === 0 ||
+            stackStr.indexOf('chrome-extension://') !== -1 ||
+            stackStr.indexOf('moz-extension://') !== -1;
+          var isFetchSetter =
+            msgStr.indexOf('fetch') !== -1 || msgStr.indexOf('Cannot set property') !== -1;
+          return fromExt && isFetchSetter;
+        }
+
+        window.addEventListener(
+          'error',
+          function (ev) {
+            if (!ev) return;
+            var msg = ev.message || (ev.error && ev.error.message) || '';
+            var file = ev.filename || '';
+            var stack = (ev.error && ev.error.stack) || '';
+            if (isExtensionFetchError(file, msg, stack)) {
+              ev.preventDefault();
+              if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+              if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+            }
+          },
+          true
+        );
+
+        window.addEventListener(
+          'unhandledrejection',
+          function (ev) {
+            if (!ev || !ev.reason) return;
+            var msg = ev.reason.message || String(ev.reason || '');
+            var stack = ev.reason.stack || '';
+            if (isExtensionFetchError('', msg, stack)) {
+              ev.preventDefault();
+              if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+              if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>EZ POS - Sistem Kasir Pintar</title>
+    <meta name="description" content="Aplikasi kasir Point of Sale (POS) Android/Tablet PWA dengan multi-kasir PIN, meja, struk thermal 58mm/80mm, PDF, kontrol OTP, Back Office, dan sinkronisasi Google Sheets." />
+    <meta property="og:title" content="EZ POS - Sistem Kasir Pintar" />
+    <meta property="og:description" content="Aplikasi kasir Point of Sale (POS) Android/Tablet PWA dengan multi-kasir PIN, meja, struk thermal 58mm/80mm, PDF, kontrol OTP, Back Office, dan sinkronisasi Google Sheets." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#1d5bd6" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="EZ POS" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-600 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

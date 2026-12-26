@@ -1,0 +1,304 @@
+{
+  "entities": {
+    "OutletMeta": {
+      "title": "OutletMeta",
+      "description": "Metadata utama toko/outlet milik satu akun Google Owner untuk sinkronisasi POS dan Back Office.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID akun Google pemilik outlet."
+        },
+        "outletName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama outlet atau toko."
+        },
+        "businessType": {
+          "type": "string",
+          "enum": ["fnb", "retail", "toko_umum", "jasa", "percetakan"],
+          "description": "Jenis usaha outlet."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Versi skema data cloud."
+        },
+        "updatedByDevice": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "ID perangkat terakhir yang mengirim pembaruan."
+        },
+        "revision": {
+          "type": "integer",
+          "description": "Nomor revisi sinkronisasi outlet."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat outlet dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat outlet terakhir diubah."
+        }
+      },
+      "required": [
+        "ownerId",
+        "outletName",
+        "businessType",
+        "schemaVersion",
+        "updatedByDevice",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OutletSection": {
+      "title": "OutletSection",
+      "description": "Potongan data konfigurasi atau katalog outlet yang tersinkronisasi antara POS dan Back Office.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sectionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "payload": {
+          "type": "object",
+          "description": "Data native map untuk section ini (tanpa JSON.stringify)."
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "sectionId",
+        "payload",
+        "clientId",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OutletOrder": {
+      "title": "OutletOrder",
+      "description": "Dokumen transaksi penjualan per order untuk efisiensi kuota dan sync real-time.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "paid", "voided"]
+        },
+        "total": {
+          "type": "number"
+        },
+        "orderCreatedAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "data": {
+          "type": "object"
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderId",
+        "orderNumber",
+        "status",
+        "total",
+        "orderCreatedAtIso",
+        "data",
+        "clientId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OutletShift": {
+      "title": "OutletShift",
+      "description": "Dokumen sesi shift kasir.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shiftId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "closed"]
+        },
+        "openedAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "data": {
+          "type": "object"
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "shiftId",
+        "status",
+        "openedAtIso",
+        "data",
+        "clientId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OutletExpense": {
+      "title": "OutletExpense",
+      "description": "Dokumen catatan pengeluaran outlet.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "expenseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "createdAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "data": {
+          "type": "object"
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "expenseId",
+        "amount",
+        "createdAtIso",
+        "data",
+        "clientId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/outlets/{ownerId}": {
+      "schema": { "$ref": "#/entities/OutletMeta" },
+      "description": "Metadata utama outlet milik akun Google Owner."
+    },
+    "/outlets/{ownerId}/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/OutletSection" },
+      "description": "Section data konfigurasi, katalog, stok, pelanggan, karyawan, dan keuangan."
+    },
+    "/outlets/{ownerId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/OutletOrder" },
+      "description": "Transaksi penjualan outlet (terbatas owner)."
+    },
+    "/outlets/{ownerId}/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/OutletShift" },
+      "description": "Sesi shift kasir outlet (terbatas owner)."
+    },
+    "/outlets/{ownerId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/OutletExpense" },
+      "description": "Pengeluaran operasional outlet (terbatas owner)."
+    }
+  }
+}

@@ -1,0 +1,523 @@
+import { CartItem, Order, POSSettings, PrinterArea, Product, TenantPrintJob } from '../types/pos';
+import { formatDateTime } from './format';
+import {
+  buildEscPosOrderReceipt,
+  formatBluetoothPrinterError,
+  printRawViaBluetooth,
+} from './bluetoothPrinter';
+import { buildLabelStickerBytes } from './labelPrinter';
+import { printRawViaUsb } from './usbPrinter';
+
+export const NODE_LAN_BRIDGE_SCRIPT = `// Simpan sebagai bridge-printer.mjs lalu jalankan: node bridge-printer.mjs
+import http from 'node:http';
+import net from 'node:net';
+
+const PORT = 9101;
+const server = http.createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+  if (req.method !== 'POST' || req.url !== '/print') { res.writeHead(404); res.end('Not found'); return; }
+
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    try {
+      const { ip, port = 9100, dataBase64 } = JSON.parse(body);
+      const buffer = Buffer.from(dataBase64, 'base64');
+      const socket = net.createConnection({ host: ip, port: Number(port), timeout: 4000 }, () => {
+        socket.write(buffer, () => {
+          socket.end();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, message: 'Terkirim ke ' + ip + ':' + port }));
+        });
+      });
+      socket.on('error', (err) => {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, message: err.message }));
+      });
+    } catch (e) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, message: String(e) }));
+    }
+  });
+});
+server.listen(PORT, '127.0.0.1', () => console.log('EZ POS LAN/WiFi Printer Bridge ready on http://localhost:' + PORT + '/print'));
+`;
+
+export function resolveProductPrinterAreas(
+  product: Product,
+  printerAreas: PrinterArea[]
+): PrinterArea[] {
+  if (product.printerAreaId === 'none') return [];
+
+  const activeAreas = printerAreas.filter((pa) => pa.active);
+  const explicitIds = new Set<string>(product.printerAreaIds || []);
+  if (product.printerAreaId) explicitIds.add(product.printerAreaId);
+
+  if (explicitIds.size > 0) {
+    return activeAreas.filter((pa) => explicitIds.has(pa.id));
+  }
+
+  return activeAreas.filter(
+    (pa) =>
+      (!pa.printerRole || pa.printerRole === 'Tenant') &&
+      pa.defaultCategories.includes(product.category)
+  );
+}
+
+export function groupOrderItemsByPrinterArea(
+  order: Order,
+  products: Product[],
+  printerAreas: PrinterArea[],
+  onlyNewItems = true
+): Array<{ printer: PrinterArea; items: CartItem[] }> {
+  const productMap = new Map(products.map((p) => [p.id, p]));
+  const grouped = new Map<string, { printer: PrinterArea; items: CartItem[] }>();
+
+  for (const item of order.items) {
+    if (onlyNewItems && item.isSavedLine) continue;
+    const prod = productMap.get(item.productId);
+    if (!prod) continue;
+    const areas = resolveProductPrinterAreas(prod, printerAreas);
+    for (const area of areas) {
+      if (!area.autoPrintOnOrder) continue;
+      if (area.printerRole && area.printerRole !== 'Tenant') continue;
+      const existing = grouped.get(area.id);
+      if (existing) {
+        existing.items.push(item);
+      } else {
+        grouped.set(area.id, { printer: area, items: [item] });
+      }
+    }
+  }
+
+  return Array.from(grouped.values());
+}
+
+function sanitizeAscii(txt: string): string {
+  return txt.replace(/[^\x20-\x7E\n]/g, '?');
+}
+
+export function buildEscPosTenantTicket(params: {
+  tenantName: string;
+  printerName: string;
+  orderNumber: string;
+  createdAt: string;
+  orderType: string;
+  tableName?: string;
+  customerName: string;
+  cashierName: string;
+  items: CartItem[];
+  paperSize: '58mm' | '80mm';
+  autoCut: boolean;
+  outletName?: string;
+}): Uint8Array {
+  const cols = params.paperSize === '80mm' ? 48 : 32;
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const push = (...b: number[]) => chunks.push(new Uint8Array(b));
+  const text = (s: string) => chunks.push(enc.encode(`${sanitizeAscii(s)}\n`));
+  const sep = () => text('-'.repeat(cols));
+
+  push(0x1b, 0x40);
+  push(0x1b, 0x61, 0x01, 0x1b, 0x45, 0x01);
+  if (params.outletName) text(params.outletName);
+  text(`[ ${params.tenantName} ]`);
+  push(0x1b, 0x45, 0x00);
+  text(params.printerName);
+  push(0x1b, 0x61, 0x00);
+  sep();
+
+  text(`Order  : ${params.orderNumber}`);
+  text(`Waktu  : ${formatDateTime(params.createdAt)}`);
+  text(`Tipe   : ${params.orderType}${params.tableName ? ` - ${params.tableName}` : ''}`);
+  text(`Tamu   : ${params.customerName}`);
+  text(`Kasir  : ${params.cashierName}`);
+  sep();
+
+  for (const item of params.items) {
+    const mods =
+      item.modifiers && item.modifiers.length > 0
+        ? ` (+${item.modifiers
+            .map((m) => (m.qty && m.qty > 1 ? `${m.name} x${m.qty}` : m.name))
+            .join(', ')})`
+        : '';
+    push(0x1b, 0x45, 0x01);
+    text(`${item.qty}x ${item.name}${item.variantName ? ` (${item.variantName})` : ''}${mods}`);
+    push(0x1b, 0x45, 0x00);
+    if (item.note) {
+      item.note.split('\n').forEach((ln, idx) => text(idx === 0 ? `   CATATAN: ${ln}` : `            ${ln}`));
+    }
+  }
+
+  sep();
+  text('\n\n');
+  if (params.autoCut) {
+    push(0x1d, 0x56, 0x41, 0x03);
+  }
+
+  const len = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(len);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+export function formatNetworkPrinterError(printer: PrinterArea, reason: string): string {
+  const areaLabel =
+    printer.tenantName && printer.tenantName.toUpperCase() !== printer.name.toUpperCase()
+      ? `${printer.name} (${printer.tenantName})`
+      : printer.name;
+  const ipTrimmed = (printer.ipAddress || '').trim();
+  const ipPort = ipTrimmed ? `IP ${ipTrimmed}:${printer.port || 9100}` : 'IP belum diisi';
+  return `Printer ${printer.connectionType} [${areaLabel} · ${ipPort}] belum terhubung atau tidak ditemukan: ${reason}`;
+}
+
+export async function sendBytesViaNetwork(
+  printer: PrinterArea,
+  bytes: Uint8Array
+): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string }> {
+  if (printer.transportMode === 'queue' || printer.connectionType === 'Browser') {
+    return {
+      status: 'queued',
+      statusMessage: `Tiket masuk antrean cetak lokal (${printer.printerNameWithFallback || printer.name}).`,
+    };
+  }
+
+  if (printer.transportMode === 'rawbt') {
+    const b64 = uint8ToBase64(bytes);
+    const link = document.createElement('a');
+    link.href = `rawbt:base64,${b64}`;
+    link.click();
+    return {
+      status: 'sent',
+      statusMessage: `Dikirim ke aplikasi RawBT (${printer.ipAddress || printer.name}).`,
+    };
+  }
+
+  if (printer.transportMode === 'epos') {
+    const ipTrimmed = (printer.ipAddress || '').trim();
+    if (!ipTrimmed) {
+      return {
+        status: 'failed',
+        statusMessage: formatNetworkPrinterError(printer, 'Alamat IP printer ePOS belum diisi.'),
+      };
+    }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+    try {
+      await fetch(`http://${ipTrimmed}/cgi-bin/epos/service.cgi?devid=local_printer&timeout=5000`, {
+        method: 'POST',
+        mode: 'no-cors',
+        signal: ctrl?.signal,
+        headers: { 'Content-Type': 'text/xml; charset=utf-8' },
+        body: '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><epos-print xmlns="http://www.epson-pos.com/schemas/2011/03/epos-print"><feed line="1"/></epos-print></s:Body></s:Envelope>',
+      });
+      return {
+        status: 'sent',
+        statusMessage: `Perintah ePOS dikirim ke ${ipTrimmed}.`,
+      };
+    } catch (err) {
+      const isTimeout = (err as Error)?.name === 'AbortError';
+      return {
+        status: 'failed',
+        statusMessage: formatNetworkPrinterError(
+          printer,
+          isTimeout
+            ? 'Timeout — printer ePOS tidak merespons.'
+            : 'Koneksi ke printer ePOS gagal / tidak terjangkau.'
+        ),
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  // Default: bridge mode (Node LAN Bridge -> TCP 9100)
+  const ipTrimmed = (printer.ipAddress || '').trim();
+  if (!ipTrimmed) {
+    return {
+      status: 'failed',
+      statusMessage: formatNetworkPrinterError(printer, 'Alamat IP printer belum diisi.'),
+    };
+  }
+
+  const bridgeUrl = printer.bridgeUrl || 'http://localhost:9101/print';
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 6500) : null;
+  try {
+    const res = await fetch(bridgeUrl, {
+      method: 'POST',
+      signal: ctrl?.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ip: ipTrimmed,
+        port: printer.port || 9100,
+        dataBase64: uint8ToBase64(bytes),
+      }),
+    });
+    const payload = (await res.json().catch(() => null)) as
+      | { ok?: boolean; message?: string }
+      | null;
+    if (!res.ok || payload?.ok === false) {
+      const serverMsg = payload?.message?.trim();
+      return {
+        status: 'failed',
+        statusMessage: formatNetworkPrinterError(
+          printer,
+          serverMsg
+            ? `Gagal terhubung (${serverMsg})`
+            : `Bridge merespons HTTP ${res.status}`
+        ),
+      };
+    }
+    return {
+      status: 'sent',
+      statusMessage: `Terkirim ke ${ipTrimmed}:${printer.port || 9100} via Bridge.`,
+    };
+  } catch (err) {
+    const isTimeout = (err as Error)?.name === 'AbortError';
+    return {
+      status: 'failed',
+      statusMessage: formatNetworkPrinterError(
+        printer,
+        isTimeout
+          ? 'Timeout koneksi ke printer/bridge.'
+          : 'Printer Bridge offline atau kabel/jaringan printer terputus.'
+      ),
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+declare module '../types/pos' {
+  interface PrinterArea {
+    printerNameWithFallback?: string;
+  }
+}
+
+export async function sendJobToTenantPrinter(
+  printer: PrinterArea,
+  job: Omit<TenantPrintJob, 'status' | 'statusMessage'> | TenantPrintJob,
+  settings: POSSettings
+): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string }> {
+  const isLabel = printer.printerType === 'label' || printer.printerRole === 'Label';
+  const syntheticOrder: Order = {
+    id: job.id,
+    orderNumber: job.orderNumber,
+    createdAt: job.createdAt,
+    updatedAt: job.createdAt,
+    status: 'open',
+    orderType: job.orderType,
+    tableName: job.tableName,
+    customerName: job.customerName,
+    guestCount: 1,
+    cashierId: 'kasir',
+    cashierName: job.cashierName,
+    items: job.items,
+    subtotal: 0,
+    discountAmount: 0,
+    taxAmount: 0,
+    serviceAmount: 0,
+    total: 0,
+    payments: [],
+  };
+
+  const bytes = isLabel
+    ? buildLabelStickerBytes(syntheticOrder, settings, {
+        labelSize: printer.labelSize || '40x30mm',
+        labelProtocol: printer.labelProtocol || 'tspl',
+        paperSize: printer.paperSize,
+        autoCut: printer.autoCut,
+        items: job.items,
+      })
+    : buildEscPosTenantTicket({
+        tenantName: job.tenantName || printer.tenantName,
+        printerName: printer.name,
+        orderNumber: job.orderNumber,
+        createdAt: job.createdAt,
+        orderType: job.orderType,
+        tableName: job.tableName,
+        customerName: job.customerName,
+        cashierName: job.cashierName,
+        items: job.items,
+        paperSize: printer.paperSize,
+        autoCut: printer.autoCut,
+        outletName: settings.outletName,
+      });
+
+  const copies = Math.max(1, Math.min(10, Math.round(printer.copyCount || 1)));
+  const isBt = printer.connectionType === 'Bluetooth' || printer.printerModule === 'bluetooth_general' || printer.printerModule === 'bluetooth_general_l';
+  const isUsb = printer.connectionType === 'USB' || printer.printerModule === 'usb';
+
+  if (isBt) {
+    const areaLabel =
+      printer.tenantName && printer.tenantName.toUpperCase() !== printer.name.toUpperCase()
+        ? `${printer.name} (${printer.tenantName})`
+        : printer.name;
+    const res = await printRawViaBluetooth(bytes, printer.bluetoothDeviceId, {
+      disconnectAfterPrint: printer.disconnectAfterPrint,
+      largeMode: printer.printerModule === 'bluetooth_general_l',
+      copyCount: copies,
+    });
+    if (!res.ok) {
+      return {
+        status: 'failed',
+        statusMessage: formatBluetoothPrinterError(
+          areaLabel,
+          res.message,
+          printer.bluetoothDeviceId,
+          printer.bluetoothDeviceName || res.deviceName
+        ),
+      };
+    }
+    return {
+      status: 'sent',
+      statusMessage: res.message,
+    };
+  }
+
+  if (isUsb) {
+    for (let c = 0; c < copies; c++) {
+      const usbRes = await printRawViaUsb(
+        bytes,
+        printer.usbDeviceId,
+        c === copies - 1 ? Boolean(printer.disconnectAfterPrint) : false
+      );
+      if (!usbRes.ok) {
+        return { status: 'failed', statusMessage: usbRes.message };
+      }
+    }
+    return { status: 'sent', statusMessage: `Berhasil mengirim ${copies} copy ke USB Printer ${printer.usbDeviceName || printer.name}.` };
+  }
+
+  let lastRes: { status: 'sent' | 'queued' | 'failed'; statusMessage: string } = {
+    status: 'failed',
+    statusMessage: 'Gagal mengirim tiket jaringan.',
+  };
+  for (let c = 0; c < copies; c++) {
+    lastRes = await sendBytesViaNetwork(printer, bytes);
+    if (lastRes.status === 'failed') break;
+  }
+  return lastRes;
+}
+
+export async function dispatchFullReceiptToPrinterArea(
+  area: PrinterArea,
+  order: Order,
+  settings: POSSettings,
+  isPreBill = false
+): Promise<{ ok: boolean; message: string }> {
+  const bytes = buildEscPosOrderReceipt(order, settings, area.paperSize, isPreBill, {
+    paperSize: area.paperSize,
+    qrMode: 'raster',
+    autoCut: area.autoCut,
+  });
+
+  const copies = Math.max(1, Math.min(10, Math.round(area.copyCount || 1)));
+  const isBt = area.connectionType === 'Bluetooth' || area.printerModule === 'bluetooth_general' || area.printerModule === 'bluetooth_general_l';
+  const isUsb = area.connectionType === 'USB' || area.printerModule === 'usb';
+
+  if (isBt) {
+    const areaLabel =
+      area.tenantName && area.tenantName.toUpperCase() !== area.name.toUpperCase()
+        ? `${area.name} (${area.tenantName})`
+        : area.name;
+    const res = await printRawViaBluetooth(bytes, area.bluetoothDeviceId, {
+      disconnectAfterPrint: area.disconnectAfterPrint,
+      largeMode: area.printerModule === 'bluetooth_general_l',
+      copyCount: copies,
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        message: formatBluetoothPrinterError(
+          areaLabel,
+          res.message,
+          area.bluetoothDeviceId,
+          area.bluetoothDeviceName || res.deviceName
+        ),
+      };
+    }
+    return { ok: true, message: res.message };
+  }
+
+  if (isUsb) {
+    for (let c = 0; c < copies; c++) {
+      const usbRes = await printRawViaUsb(
+        bytes,
+        area.usbDeviceId,
+        c === copies - 1 ? Boolean(area.disconnectAfterPrint) : false
+      );
+      if (!usbRes.ok) {
+        return { ok: false, message: usbRes.message };
+      }
+    }
+    return { ok: true, message: `Berhasil mencetak ${copies} copy via USB Printer.` };
+  }
+
+  let res: { status: 'sent' | 'queued' | 'failed'; statusMessage: string } = {
+    status: 'failed',
+    statusMessage: 'Gagal mengirim ke printer jaringan.',
+  };
+  for (let c = 0; c < copies; c++) {
+    res = await sendBytesViaNetwork(area, bytes);
+    if (res.status === 'failed') break;
+  }
+  return {
+    ok: res.status !== 'failed',
+    message: res.statusMessage,
+  };
+}
+
+export async function testTenantPrinter(
+  area: PrinterArea,
+  settings: POSSettings
+): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string }> {
+  const testJob: Omit<TenantPrintJob, 'status' | 'statusMessage'> = {
+    id: `test_${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    orderNumber: 'TEST-TENANT',
+    orderType: 'Dine In',
+    tableName: 'Meja 01',
+    customerName: 'Test Print',
+    cashierName: 'Admin',
+    printerAreaId: area.id,
+    printerName: area.name,
+    tenantName: area.tenantName,
+    connectionType: area.connectionType,
+    targetEndpoint:
+      area.connectionType === 'LAN' || area.connectionType === 'WiFi'
+        ? `${area.ipAddress}:${area.port}`
+        : area.connectionType,
+    paperSize: area.paperSize,
+    items: [
+      {
+        lineId: 'test_line',
+        productId: 'test_prod',
+        sku: '000001',
+        name: `Test Tiket ${area.tenantName}`,
+        unitPrice: 0,
+        cost: 0,
+        qty: 1,
+        note: 'Koneksi printer area OK',
+      },
+    ],
+  };
+
+  return sendJobToTenantPrinter(area, testJob, settings);
+}
