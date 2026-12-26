@@ -56,8 +56,10 @@ export const LoginScreen: React.FC = () => {
     connectAsClient,
     firebaseUser,
     cloudSyncStatus,
+    cloudSyncError,
     signInCloudGoogle,
     signOutCloudGoogle,
+    syncNowToCloud,
     notify,
   } = usePOS();
 
@@ -1480,26 +1482,55 @@ export const LoginScreen: React.FC = () => {
                 </div>
                 <div className="pt-2 border-t border-blue-100/80">
                   {firebaseUser ? (
-                    <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50/90 border border-emerald-200 px-3 py-2 text-[11px]">
+                    <div
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] ${
+                        cloudSyncStatus === 'error'
+                          ? 'bg-red-50/90 border-red-200'
+                          : 'bg-emerald-50/90 border-emerald-200'
+                      }`}
+                    >
                       <div className="min-w-0">
-                        <p className="font-bold text-emerald-800 truncate">
+                        <p
+                          className={`font-bold truncate ${
+                            cloudSyncStatus === 'error' ? 'text-red-800' : 'text-emerald-800'
+                          }`}
+                        >
                           {cloudSyncStatus === 'syncing'
                             ? 'Menyinkronkan Cloud...'
+                            : cloudSyncStatus === 'connecting'
+                            ? 'Menghubungkan Cloud...'
                             : cloudSyncStatus === 'error'
                             ? 'Sync Cloud Bermasalah'
                             : 'Cloud Google Aktif'}
                         </p>
-                        <p className="text-[10px] text-emerald-700 truncate">
-                          {firebaseUser.email}
+                        <p
+                          className={`text-[10px] truncate ${
+                            cloudSyncStatus === 'error' ? 'text-red-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {cloudSyncStatus === 'error' && cloudSyncError
+                            ? cloudSyncError
+                            : firebaseUser.email}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void signOutCloudGoogle()}
-                        className="shrink-0 font-bold text-red-600 hover:underline"
-                      >
-                        Lepas
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {cloudSyncStatus === 'error' && (
+                          <button
+                            type="button"
+                            onClick={() => void syncNowToCloud()}
+                            className="font-bold text-[#1d5bd6] hover:underline"
+                          >
+                            Coba
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void signOutCloudGoogle()}
+                          className="font-bold text-red-600 hover:underline"
+                        >
+                          Lepas
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     <button

@@ -5,11 +5,11 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
@@ -537,7 +537,11 @@ export async function loadCloudOutletSnapshot(ownerId: string): Promise<LoadedCl
   const sectionsPath = `outlets/${safeOwnerId}/sections`;
   try {
     const secSnap = await getDocs(
-      query(collection(db, 'outlets', safeOwnerId, 'sections'), limit(30))
+      query(
+        collection(db, 'outlets', safeOwnerId, 'sections'),
+        where('ownerId', '==', safeOwnerId),
+        limit(30)
+      )
     );
     secSnap.forEach((docSnap) => {
       const data = docSnap.data();
@@ -556,7 +560,7 @@ export async function loadCloudOutletSnapshot(ownerId: string): Promise<LoadedCl
     const ordSnap = await getDocs(
       query(
         collection(db, 'outlets', safeOwnerId, 'orders'),
-        orderBy('orderCreatedAtIso', 'desc'),
+        where('ownerId', '==', safeOwnerId),
         limit(200)
       )
     );
@@ -564,6 +568,7 @@ export async function loadCloudOutletSnapshot(ownerId: string): Promise<LoadedCl
       const d = docSnap.data()?.data;
       if (d && typeof d === 'object') orders.push(d as Order);
     });
+    orders.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, ordersPath);
   }
@@ -574,7 +579,7 @@ export async function loadCloudOutletSnapshot(ownerId: string): Promise<LoadedCl
     const shSnap = await getDocs(
       query(
         collection(db, 'outlets', safeOwnerId, 'shifts'),
-        orderBy('openedAtIso', 'desc'),
+        where('ownerId', '==', safeOwnerId),
         limit(80)
       )
     );
@@ -582,6 +587,7 @@ export async function loadCloudOutletSnapshot(ownerId: string): Promise<LoadedCl
       const d = docSnap.data()?.data;
       if (d && typeof d === 'object') shifts.push(d as Shift);
     });
+    shifts.sort((a, b) => String(b.openedAt || '').localeCompare(String(a.openedAt || '')));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, shiftsPath);
   }
@@ -592,7 +598,7 @@ export async function loadCloudOutletSnapshot(ownerId: string): Promise<LoadedCl
     const expSnap = await getDocs(
       query(
         collection(db, 'outlets', safeOwnerId, 'expenses'),
-        orderBy('createdAtIso', 'desc'),
+        where('ownerId', '==', safeOwnerId),
         limit(120)
       )
     );
@@ -600,6 +606,7 @@ export async function loadCloudOutletSnapshot(ownerId: string): Promise<LoadedCl
       const d = docSnap.data()?.data;
       if (d && typeof d === 'object') expenses.push(d as Expense);
     });
+    expenses.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, expensesPath);
   }

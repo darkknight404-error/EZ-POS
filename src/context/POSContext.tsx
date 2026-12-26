@@ -4,8 +4,8 @@ import {
   collection,
   limit,
   onSnapshot,
-  orderBy,
   query,
+  where,
 } from 'firebase/firestore';
 import {
   auth,
@@ -7546,10 +7546,13 @@ export const POSProvider: React.FC<{
         setCloudLastSyncedAt(new Date().toISOString());
       } catch (err) {
         console.error('Cloud sync write error:', err);
+        const detail = err instanceof Error ? err.message : String(err || '');
         setCloudSyncStatus('error');
         setCloudSyncError(
           isQuotaExceededError(err)
             ? 'Kuota harian Google Firebase sudah penuh. Akan direset otomatis besok.'
+            : detail.includes('Missing or insufficient permissions') || detail.includes('PERMISSION_DENIED')
+            ? 'Akses database ditolak oleh aturan keamanan Firestore.'
             : 'Gagal menyinkronkan ke Google Cloud. Coba lagi.'
         );
       } finally {
@@ -7665,10 +7668,15 @@ export const POSProvider: React.FC<{
       } catch (err) {
         if (cancelled) return;
         console.error('Initial cloud load error:', err);
+        const detail = err instanceof Error ? err.message : String(err || '');
         setCloudSyncStatus('error');
         setCloudSyncError(
           isQuotaExceededError(err)
             ? 'Kuota harian Google Firebase sudah penuh. Akan direset otomatis besok.'
+            : detail.includes('Missing or insufficient permissions') || detail.includes('PERMISSION_DENIED')
+            ? 'Akses database ditolak oleh aturan keamanan Firestore.'
+            : detail.includes('offline')
+            ? 'Tidak dapat terhubung ke server Google Firebase.'
             : 'Gagal memuat data dari Google Cloud.'
         );
         return;
@@ -7677,7 +7685,11 @@ export const POSProvider: React.FC<{
       if (cancelled) return;
 
       // Live listener: Sections
-      const secQuery = query(collection(db, 'outlets', uid, 'sections'), limit(30));
+      const secQuery = query(
+        collection(db, 'outlets', uid, 'sections'),
+        where('ownerId', '==', uid),
+        limit(30)
+      );
       unsubscribers.push(
         onSnapshot(
           secQuery,
@@ -7725,7 +7737,7 @@ export const POSProvider: React.FC<{
       // Live listener: Orders (bounded 200)
       const ordQuery = query(
         collection(db, 'outlets', uid, 'orders'),
-        orderBy('orderCreatedAtIso', 'desc'),
+        where('ownerId', '==', uid),
         limit(200)
       );
       unsubscribers.push(
@@ -7741,6 +7753,7 @@ export const POSProvider: React.FC<{
                 nextOrders.push(row.data as Order);
               }
             });
+            nextOrders.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
             snapshot.docChanges().forEach((change) => {
               if (change.doc.data()?.clientId !== clientIdRef.current) {
                 hasRemoteChange = true;
@@ -7770,7 +7783,7 @@ export const POSProvider: React.FC<{
       // Live listener: Shifts (bounded 80)
       const shQuery = query(
         collection(db, 'outlets', uid, 'shifts'),
-        orderBy('openedAtIso', 'desc'),
+        where('ownerId', '==', uid),
         limit(80)
       );
       unsubscribers.push(
@@ -7786,6 +7799,7 @@ export const POSProvider: React.FC<{
                 nextShifts.push(row.data as Shift);
               }
             });
+            nextShifts.sort((a, b) => String(b.openedAt || '').localeCompare(String(a.openedAt || '')));
             snapshot.docChanges().forEach((change) => {
               if (change.doc.data()?.clientId !== clientIdRef.current) {
                 hasRemoteChange = true;
@@ -7815,7 +7829,7 @@ export const POSProvider: React.FC<{
       // Live listener: Expenses (bounded 120)
       const expQuery = query(
         collection(db, 'outlets', uid, 'expenses'),
-        orderBy('createdAtIso', 'desc'),
+        where('ownerId', '==', uid),
         limit(120)
       );
       unsubscribers.push(
@@ -7831,6 +7845,7 @@ export const POSProvider: React.FC<{
                 nextExpenses.push(row.data as Expense);
               }
             });
+            nextExpenses.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
             snapshot.docChanges().forEach((change) => {
               if (change.doc.data()?.clientId !== clientIdRef.current) {
                 hasRemoteChange = true;
@@ -7900,11 +7915,35 @@ export const POSProvider: React.FC<{
       notify('Berhasil terhubung ke Akun Google. Data sedang disinkronkan.', 'success');
       return { ok: true };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Login Google dibatalkan atau gagal.';
-      if (!msg.includes('popup-closed-by-user')) {
-        notify('Login Google gagal. Pastikan popup tidak diblokir.', 'error');
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const rawMsg = err instanceof Error ? err.message : '';
+      const combined = `${code} ${rawMsg}`;
+      if (combined.includes('popup-closed-by-user') || combined.includes('cancelled-popup-request')) {
+        return { ok: false, error: 'Login Google dibatalkan.' };
       }
-      return { ok: false, error: msg };
+      if (combined.includes('unauthorized-domain')) {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'domain hosting Anda';
+        const friendly = `Domain "${host}" belum didaftarkan di Firebase Authentication → Settings → Authorized domains.`;
+        notify(friendly, 'error');
+        return { ok: false, error: friendly };
+      }
+      if (combined.includes('popup-blocked')) {
+        const friendly = 'Popup login Google diblokir oleh browser. Izinkan popup untuk situs ini lalu coba lagi.';
+        notify(friendly, 'error');
+        return { ok: false, error: friendly };
+      }
+      if (combined.includes('network-request-failed')) {
+        const friendly = 'Koneksi internet bermasalah saat menghubungi Google. Periksa jaringan lalu coba lagi.';
+        notify(friendly, 'error');
+        return { ok: false, error: friendly };
+      }
+      const friendly = `Login Google gagal${code ? ` (${code})` : ''}. Pastikan domain sudah terdaftar di Firebase.`;
+      notify(friendly, 'error');
+      return { ok: false, error: friendly };
     }
   }, [notify]);
 
