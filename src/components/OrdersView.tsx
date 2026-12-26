@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   Ban,
+  Calendar,
   Check,
   CheckCircle2,
   Clock,
@@ -100,6 +101,11 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ onPrintOrder }) => {
   );
 
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [datePreset, setDatePreset] = useState<
+    'all' | 'today' | 'yesterday' | '7days' | 'month' | 'custom'
+  >('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
@@ -109,15 +115,59 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ onPrintOrder }) => {
   const [moveTableTarget, setMoveTableTarget] = useState<Order | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(50);
 
+  const toLocalDateKey = (date: Date) => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  };
+
+  const applyDatePreset = (
+    preset: 'all' | 'today' | 'yesterday' | '7days' | 'month' | 'custom'
+  ) => {
+    setDatePreset(preset);
+    setVisibleLimit(50);
+    const now = new Date();
+    if (preset === 'all') {
+      setDateFrom('');
+      setDateTo('');
+    } else if (preset === 'today') {
+      const k = toLocalDateKey(now);
+      setDateFrom(k);
+      setDateTo(k);
+    } else if (preset === 'yesterday') {
+      const y = new Date(now);
+      y.setDate(y.getDate() - 1);
+      const k = toLocalDateKey(y);
+      setDateFrom(k);
+      setDateTo(k);
+    } else if (preset === '7days') {
+      const start = new Date(now);
+      start.setDate(start.getDate() - 6);
+      setDateFrom(toLocalDateKey(start));
+      setDateTo(toLocalDateKey(now));
+    } else if (preset === 'month') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      setDateFrom(toLocalDateKey(start));
+      setDateTo(toLocalDateKey(now));
+    }
+  };
+
   const customerById = useMemo(
     () => new Map(state.customers.map((c) => [c.id, c])),
     [state.customers]
   );
 
+  const hasActiveDateFilter = datePreset !== 'all' || Boolean(dateFrom) || Boolean(dateTo);
+
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
     return state.orders.filter((o) => {
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
+      if (dateFrom || dateTo) {
+        const orderKey = getDateGroupKey(o.createdAt);
+        if (orderKey === 'unknown') return false;
+        if (dateFrom && orderKey < dateFrom) return false;
+        if (dateTo && orderKey > dateTo) return false;
+      }
       if (!q) return true;
       return (
         o.orderNumber.toLowerCase().includes(q) ||
@@ -127,7 +177,15 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ onPrintOrder }) => {
         (o.customerPhone || '').toLowerCase().includes(q)
       );
     });
-  }, [state.orders, statusFilter, search]);
+  }, [state.orders, statusFilter, dateFrom, dateTo, search]);
+
+  const filteredTotalAmount = useMemo(
+    () =>
+      filteredOrders
+        .filter((o) => o.status !== 'voided')
+        .reduce((sum, o) => sum + (o.total || 0), 0),
+    [filteredOrders]
+  );
 
   const visibleOrders = useMemo(
     () => filteredOrders.slice(0, visibleLimit),
@@ -405,19 +463,104 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ onPrintOrder }) => {
                 type="button"
                 onClick={() => setShowFilters((v) => !v)}
                 className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
-                  showFilters || statusFilter !== 'all'
+                  showFilters || statusFilter !== 'all' || hasActiveDateFilter
                     ? 'bg-blue-50 border-[#1d5bd6] text-[#1d5bd6]'
                     : 'bg-white border-slate-200 text-slate-600 hover:border-[#1d5bd6]'
                 }`}
-                title="Filter status pesanan"
-                aria-label="Filter status pesanan"
+                title="Filter tanggal & status pesanan"
+                aria-label="Filter tanggal & status pesanan"
               >
                 <Filter className="w-4 h-4" />
               </button>
             </div>
 
+            {/* Quick Date Range Bar (Always visible & easy to switch) */}
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto pos-scroll pb-0.5">
+                <Calendar className="w-3.5 h-3.5 text-[#1d5bd6] shrink-0" />
+                {(
+                  [
+                    { id: 'all', label: 'Semua' },
+                    { id: 'today', label: 'Hari Ini' },
+                    { id: 'yesterday', label: 'Kemarin' },
+                    { id: '7days', label: '7 Hari' },
+                    { id: 'month', label: 'Bulan Ini' },
+                    { id: 'custom', label: 'Custom' },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyDatePreset(preset.id)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold border whitespace-nowrap shrink-0 transition-colors ${
+                      datePreset === preset.id
+                        ? 'bg-[#1d5bd6] text-white border-[#1d5bd6]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-blue-300'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              {(datePreset === 'custom' || dateFrom || dateTo) && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                      Dari Tanggal
+                    </label>
+                    <input
+                      type="date"
+                      value={dateFrom}
+                      max={dateTo || undefined}
+                      onChange={(e) => {
+                        setDatePreset('custom');
+                        setDateFrom(e.target.value);
+                        setVisibleLimit(50);
+                      }}
+                      className="w-full rounded-lg border border-blue-200 bg-white px-2 py-1.5 text-[11px] font-mono-num text-slate-800 focus:border-[#1d5bd6] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                      Sampai Tanggal
+                    </label>
+                    <input
+                      type="date"
+                      value={dateTo}
+                      min={dateFrom || undefined}
+                      onChange={(e) => {
+                        setDatePreset('custom');
+                        setDateTo(e.target.value);
+                        setVisibleLimit(50);
+                      }}
+                      className="w-full rounded-lg border border-blue-200 bg-white px-2 py-1.5 text-[11px] font-mono-num text-slate-800 focus:border-[#1d5bd6] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between text-[11px] text-slate-500 px-0.5">
+                <span className="font-mono-num font-semibold">
+                  {filteredOrders.length} order
+                  {hasActiveDateFilter && !hideOrderTotal
+                    ? ` · ${formatRupiah(filteredTotalAmount)}`
+                    : ''}
+                </span>
+                {hasActiveDateFilter && (
+                  <button
+                    type="button"
+                    onClick={() => applyDatePreset('all')}
+                    className="font-bold text-[#1d5bd6] hover:underline"
+                  >
+                    Reset Tanggal
+                  </button>
+                )}
+              </div>
+            </div>
+
             {(showFilters || statusFilter !== 'all') && (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
                 {(
                   [
                     { id: 'all', label: 'Semua' },
@@ -442,9 +585,6 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ onPrintOrder }) => {
                     {tab.label}
                   </button>
                 ))}
-                <span className="ml-auto text-[11px] font-mono-num font-semibold text-slate-400">
-                  {filteredOrders.length} order
-                </span>
               </div>
             )}
           </div>
