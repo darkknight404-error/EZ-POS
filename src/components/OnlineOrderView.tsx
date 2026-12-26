@@ -4,7 +4,6 @@ import {
   ArrowUpDown,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Info,
   Layers,
@@ -132,7 +131,6 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
   // Catalog Filters
   const [search, setSearch] = useState('');
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('Semua Produk');
   const [sortBy, setSortBy] = useState<SortOption>('az');
 
@@ -933,12 +931,12 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
         <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4 pb-24 sm:pb-8">
           {/* Store Promo Banner (if configured) */}
           {storefront.bannerText && (
-            <div className="rounded-2xl bg-gradient-to-r from-[#1a56d4] via-[#154cc2] to-[#113ea3] text-white px-5 py-4 flex items-center justify-between gap-4 shadow-sm">
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-100">
+            <div className="rounded-2xl bg-gradient-to-r from-[#1a56d4] via-[#154cc2] to-[#113ea3] text-white px-4 py-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-3 shadow-sm">
+              <div className="min-w-0">
+                <p className="hidden sm:block text-[11px] font-bold uppercase tracking-wider text-blue-100">
                   {storefront.outletName}
                 </p>
-                <p className="text-sm sm:text-lg font-extrabold tracking-tight mt-0.5">
+                <p className="text-sm sm:text-lg font-extrabold tracking-tight leading-snug truncate">
                   {storefront.bannerText}
                 </p>
               </div>
@@ -952,7 +950,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                       const found = storefront.tables.find((t) => t.name === val);
                       setSelectedTableId(found?.id || '');
                     }}
-                    className="rounded-xl bg-white/15 border border-white/30 text-white text-xs font-bold px-3 py-2 focus:outline-none"
+                    className="rounded-xl bg-white/15 border border-white/30 text-white text-xs font-bold px-3 py-2 focus:outline-none max-w-[155px] sm:max-w-none"
                     aria-label="Pilih Meja"
                   >
                     <option value="" className="text-slate-900">
@@ -969,25 +967,28 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
             </div>
           )}
 
-          {/* Mobile Category & Sort Controls */}
+          {/* Mobile Search, Sort & Horizontal Category Tabs */}
           <div className="lg:hidden space-y-2.5">
             <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <select
-                  value={selectedCategory}
-                  onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="w-full appearance-none rounded-xl bg-[#1d5bd6] text-white px-4 py-2.5 pr-9 text-xs font-bold min-h-[42px]"
-                >
-                  <option value="Semua Produk">
-                    Semua Produk ({storefront.products.filter((p) => p.available && p.showInPOS !== false).length})
-                  </option>
-                  {categories.map((cat) => (
-                    <option key={cat.name} value={cat.name}>
-                      {cat.name} ({cat.count})
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-4 h-4 text-white/80 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder={isPercetakan ? 'Cari layanan cetak...' : 'Cari menu atau produk...'}
+                  className="w-full rounded-xl border border-slate-200 bg-white pl-9 pr-8 py-2.5 text-xs sm:text-sm focus:border-[#1d5bd6] focus:outline-none h-[40px]"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    aria-label="Hapus pencarian"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
               <button
@@ -996,51 +997,44 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   const order: SortOption[] = ['az', 'za', 'price_asc', 'price_desc'];
                   setSortBy(order[(order.indexOf(sortBy) + 1) % order.length]);
                 }}
-                className="w-10 h-10 rounded-xl border border-blue-200/80 bg-white flex items-center justify-center text-[#1d5bd6] shrink-0"
+                className="w-10 h-10 rounded-xl border border-slate-200 bg-white hover:border-[#1d5bd6] flex items-center justify-center text-[#1d5bd6] shrink-0"
                 title="Ubah urutan"
                 aria-label="Ubah urutan"
               >
                 <ArrowUpDown className="w-4 h-4" />
               </button>
-
-              <button
-                type="button"
-                onClick={() => setMobileSearchOpen((v) => !v)}
-                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                  mobileSearchOpen || search
-                    ? 'bg-[#1d5bd6] border-[#1d5bd6] text-white'
-                    : 'bg-white border-blue-200/80 text-[#1d5bd6]'
-                }`}
-                aria-label="Cari produk"
-              >
-                <Search className="w-4 h-4" />
-              </button>
             </div>
 
-            {mobileSearchOpen && (
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari Produk..."
-                  className="w-full rounded-xl border border-slate-200 bg-white pl-10 pr-9 py-2.5 text-sm focus:border-slate-400 focus:outline-none"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 -mx-3 px-3">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('Semua Produk')}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold border transition ${
+                  selectedCategory === 'Semua Produk'
+                    ? 'bg-[#1d5bd6] text-white border-[#1d5bd6] shadow-2xs'
+                    : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
+                }`}
+              >
+                Semua ({storefront.products.filter((p) => p.available && p.showInPOS !== false).length})
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat.name}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat.name)}
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold border transition ${
+                    selectedCategory === cat.name
+                      ? 'bg-[#1d5bd6] text-white border-[#1d5bd6] shadow-2xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-blue-300'
+                  }`}
+                >
+                  {cat.name} ({cat.count})
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="flex flex-col lg:flex-row gap-5 items-start">
+          <div className="flex flex-col lg:flex-row gap-5 items-stretch lg:items-start">
             {/* Desktop Left Sidebar: Sort + Categories */}
             <aside className="hidden lg:block w-64 shrink-0 space-y-4 sticky top-20">
               <div className="px-1">
@@ -1148,7 +1142,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
             </aside>
 
             {/* Right Main Column: Search + Product Grid */}
-            <section className="flex-1 min-w-0 space-y-4">
+            <section className="w-full flex-1 min-w-0 space-y-4">
               {/* Desktop Search Bar */}
               <div className="hidden lg:block relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
@@ -1179,7 +1173,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-3.5">
                   {filteredProducts.map((p) => {
                     const priceInfo = getProductDisplayPriceRange(p);
                     const hasOpts =
@@ -1193,53 +1187,58 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                     return (
                       <div
                         key={p.id}
-                        className="rounded-2xl bg-white border border-slate-200/85 hover:border-slate-300 shadow-2xs p-3 sm:p-3.5 flex sm:flex-col justify-between gap-3 transition"
+                        className="rounded-2xl bg-white border border-slate-200/90 hover:border-blue-300 shadow-2xs overflow-hidden flex flex-col transition"
                       >
-                        {/* Image Container: Right on mobile, Top on desktop */}
-                        <div className="order-2 sm:order-1 flex flex-col items-end sm:items-stretch gap-2 shrink-0 sm:w-full">
-                          <div className="w-24 h-24 sm:w-full sm:h-40 rounded-xl overflow-hidden bg-slate-100 shrink-0">
-                            {p.image ? (
-                              <img
-                                src={p.image}
-                                alt={p.name}
-                                className="w-full h-full object-cover"
-                                referrerPolicy="no-referrer"
-                              />
-                            ) : (
-                              <ProductPlaceholderArt hasVariants={hasOpts} />
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => openProductConfig(p)}
-                            className="w-24 sm:hidden rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold py-2 text-xs text-center transition"
-                          >
-                            + Tambah{qtyInCart > 0 ? ` (${qtyInCart})` : ''}
-                          </button>
-                        </div>
+                        {/* Product Image Top */}
+                        <button
+                          type="button"
+                          onClick={() => openProductConfig(p)}
+                          className="relative w-full aspect-square sm:aspect-[4/3] bg-slate-100 overflow-hidden shrink-0 text-left"
+                        >
+                          {p.image ? (
+                            <img
+                              src={p.image}
+                              alt={p.name}
+                              className="w-full h-full object-cover"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : (
+                            <ProductPlaceholderArt hasVariants={hasOpts} />
+                          )}
+                          {qtyInCart > 0 && (
+                            <span className="absolute top-2 right-2 inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-[#1d5bd6] text-white text-[11px] font-extrabold font-mono-num shadow-sm">
+                              {qtyInCart}
+                            </span>
+                          )}
+                          {hasOpts && (
+                            <span className="absolute bottom-2 left-2 rounded-md bg-slate-900/65 backdrop-blur-xs text-white px-1.5 py-0.5 text-[10px] font-bold">
+                              {p.variants?.length
+                                ? `${p.variants.length} Varian`
+                                : storefront.businessType === 'percetakan' && p.printPricingMode === 'area'
+                                ? 'Custom Ukuran'
+                                : 'Opsi'}
+                            </span>
+                          )}
+                        </button>
 
-                        {/* Title, Price, Store Name & Desktop CTA */}
-                        <div className="order-1 sm:order-2 flex-1 min-w-0 flex flex-col justify-between gap-2.5">
-                          <div className="space-y-1">
-                            <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug line-clamp-2 uppercase">
+                        {/* Clean Title, Price & Full-Width Bottom CTA */}
+                        <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <h3 className="text-xs sm:text-[13px] font-extrabold text-slate-900 leading-snug line-clamp-2 min-h-[2.4em]">
                               {p.name}
                             </h3>
-                            <p className="text-xs sm:text-sm font-extrabold font-mono-num text-[#1d5bd6]">
+                            <p className="text-xs sm:text-sm font-extrabold font-mono-num text-[#1d5bd6] leading-tight">
                               {priceInfo.label}
-                            </p>
-                            <p className="text-[11px] text-slate-500 flex items-center gap-1 truncate">
-                              <Store className="w-3 h-3 shrink-0 text-slate-400" />
-                              <span className="truncate">{storefront.outletName}</span>
                             </p>
                           </div>
 
                           <button
                             type="button"
                             onClick={() => openProductConfig(p)}
-                            className="hidden sm:flex w-full items-center justify-center gap-1 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold py-2.5 text-xs transition"
+                            className="w-full inline-flex items-center justify-center gap-1 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] active:scale-[0.98] text-white font-extrabold py-2 text-xs transition"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            <span>Tambah{qtyInCart > 0 ? ` (${qtyInCart} di keranjang)` : ''}</span>
+                            <span>{qtyInCart > 0 ? `Tambah (${qtyInCart})` : 'Tambah'}</span>
                           </button>
                         </div>
                       </div>
