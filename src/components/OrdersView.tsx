@@ -100,7 +100,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ onPrintOrder }) => {
     state.settings
   );
 
-  const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('paid');
   const [datePreset, setDatePreset] = useState<
     'all' | 'today' | 'yesterday' | '7days' | 'month' | 'custom'
   >('all');
@@ -463,7 +463,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ onPrintOrder }) => {
                 type="button"
                 onClick={() => setShowFilters((v) => !v)}
                 className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
-                  showFilters || statusFilter !== 'all' || hasActiveDateFilter
+                  showFilters || statusFilter !== 'paid' || hasActiveDateFilter
                     ? 'bg-blue-50 border-[#1d5bd6] text-[#1d5bd6]'
                     : 'bg-white border-slate-200 text-slate-600 hover:border-[#1d5bd6]'
                 }`}
@@ -559,14 +559,14 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ onPrintOrder }) => {
               </div>
             </div>
 
-            {(showFilters || statusFilter !== 'all') && (
+            {(showFilters || statusFilter !== 'paid') && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
                 {(
                   [
-                    { id: 'all', label: 'Semua' },
-                    { id: 'open', label: 'Tersimpan' },
                     { id: 'paid', label: 'Selesai' },
+                    { id: 'open', label: 'Tersimpan' },
                     { id: 'voided', label: 'Batal' },
+                    { id: 'all', label: 'Semua' },
                   ] as const
                 ).map((tab) => (
                   <button
