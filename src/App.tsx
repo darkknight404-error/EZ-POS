@@ -105,6 +105,7 @@ const POSShell: React.FC = () => {
     onlineOrderAlert,
     dismissOnlineOrderAlert,
     loadOrderToDraft,
+    mergeOnlineOrderIntoTableBill,
     setRequestedSettingsTab,
   } = usePOS();
   const lang = state.settings.language;
@@ -113,6 +114,35 @@ const POSShell: React.FC = () => {
     () => state.orders.filter((o) => o.status === 'open' && o.isOnlineOrder).length,
     [state.orders]
   );
+  const matchingTableBill = useMemo(() => {
+    if (!onlineOrderAlert || !tablesEnabled) return null;
+    if (!onlineOrderAlert.tableId && !onlineOrderAlert.tableName) return null;
+    const tableObj = onlineOrderAlert.tableId
+      ? state.tables.find((t) => t.id === onlineOrderAlert.tableId)
+      : state.tables.find(
+          (t) => t.name.toLowerCase() === (onlineOrderAlert.tableName || '').toLowerCase()
+        );
+    if (tableObj?.activeOrderId && tableObj.activeOrderId !== onlineOrderAlert.id) {
+      const byActive = state.orders.find(
+        (o) => o.id === tableObj.activeOrderId && o.status === 'open'
+      );
+      if (byActive) return byActive;
+    }
+    return (
+      state.orders.find((o) => {
+        if (o.status !== 'open' || o.id === onlineOrderAlert.id) return false;
+        if (onlineOrderAlert.tableId && o.tableId === onlineOrderAlert.tableId) return true;
+        if (
+          onlineOrderAlert.tableName &&
+          o.tableName &&
+          o.tableName.toLowerCase() === onlineOrderAlert.tableName.toLowerCase()
+        ) {
+          return true;
+        }
+        return false;
+      }) || null
+    );
+  }, [onlineOrderAlert, state.orders, state.tables, tablesEnabled]);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [receiptState, setReceiptState] = useState<{
     order: Order | null;
@@ -809,36 +839,84 @@ const POSShell: React.FC = () => {
                 {formatRupiah(onlineOrderAlert.total)}
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  loadOrderToDraft(onlineOrderAlert.id);
-                  setActiveNav('pos');
-                  dismissOnlineOrderAlert();
-                }}
-                className="flex-1 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white py-2.5 px-3 text-xs font-extrabold transition"
-              >
-                Buka Pesanan
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveNav('order');
-                  dismissOnlineOrderAlert();
-                }}
-                className="rounded-xl border border-blue-200 hover:bg-blue-50 text-[#1d5bd6] py-2.5 px-3 text-xs font-bold transition"
-              >
-                Semua
-              </button>
-              <button
-                type="button"
-                onClick={dismissOnlineOrderAlert}
-                className="rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 py-2.5 px-3 text-xs font-bold transition"
-              >
-                Tutup
-              </button>
-            </div>
+            {matchingTableBill ? (
+              <>
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-semibold text-amber-900 leading-snug">
+                  Meja <span className="font-extrabold">{onlineOrderAlert.tableName || matchingTableBill.tableName}</span>{' '}
+                  sudah punya bill aktif{' '}
+                  <span className="font-mono-num font-extrabold">#{matchingTableBill.orderNumber}</span>{' '}
+                  ({formatRupiah(matchingTableBill.total)}). Pilih gabung atau pisah bill:
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const merged = mergeOnlineOrderIntoTableBill(
+                        onlineOrderAlert.id,
+                        matchingTableBill.id
+                      );
+                      if (merged) {
+                        loadOrderToDraft(merged.id);
+                        setActiveNav('pos');
+                      }
+                      dismissOnlineOrderAlert();
+                    }}
+                    className="flex-1 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white py-2.5 px-3 text-xs font-extrabold transition"
+                  >
+                    Gabung ke Bill Meja
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadOrderToDraft(onlineOrderAlert.id);
+                      setActiveNav('pos');
+                      dismissOnlineOrderAlert();
+                    }}
+                    className="rounded-xl border border-blue-200 hover:bg-blue-50 text-[#1d5bd6] py-2.5 px-3 text-xs font-bold transition"
+                  >
+                    Pisah Bill
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissOnlineOrderAlert}
+                    className="rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 py-2.5 px-2.5 text-xs font-bold transition"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadOrderToDraft(onlineOrderAlert.id);
+                    setActiveNav('pos');
+                    dismissOnlineOrderAlert();
+                  }}
+                  className="flex-1 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white py-2.5 px-3 text-xs font-extrabold transition"
+                >
+                  Buka Pesanan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveNav('order');
+                    dismissOnlineOrderAlert();
+                  }}
+                  className="rounded-xl border border-blue-200 hover:bg-blue-50 text-[#1d5bd6] py-2.5 px-3 text-xs font-bold transition"
+                >
+                  Semua
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissOnlineOrderAlert}
+                  className="rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 py-2.5 px-3 text-xs font-bold transition"
+                >
+                  Tutup
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

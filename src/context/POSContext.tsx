@@ -124,6 +124,7 @@ import {
   ClientServerStatus,
   fetchServerRoomSnapshot,
   getOrCreateClientId,
+  isLikelyStaticCloudHost,
   loadClientServerConfig,
   normalizeAuthCode,
   normalizeRoomCode,
@@ -132,6 +133,7 @@ import {
   parseClientJoinUrl,
   pushRoomStateHttp,
   saveClientServerConfig,
+  testClientServerHealth,
   toWebSocketUrl,
 } from '../utils/clientServerSync';
 import {
@@ -733,6 +735,7 @@ interface POSContextValue {
     }
   ) => void;
   mergeOpenOrders: (orderIds: string[]) => Order | null;
+  mergeOnlineOrderIntoTableBill: (onlineOrderId: string, targetOrderId?: string) => Order | null;
   splitBillPay: (params: {
     selectedLines: { lineId: string; qty: number }[];
     paymentMethod: PaymentMethod;
@@ -993,6 +996,8 @@ export const POSProvider: React.FC<{
   const cloudSyncInFlightRef = useRef<boolean>(false);
   const cloudDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressNextCloudPushRef = useRef<boolean>(false);
+  const flushCloudDiffRef = useRef<((uid: string, forceMeta?: boolean) => Promise<void>) | null>(null);
+  const clientServerTransportRef = useRef<'ws' | 'cloud'>('ws');
 
   const markUserActivity = useCallback(() => {
     const now = Date.now();
@@ -1021,9 +1026,10 @@ export const POSProvider: React.FC<{
     [state]
   );
 
-  // WebSocket Client-Server multi-device lifecycle
+  // WebSocket Client-Server multi-device lifecycle (with automatic Firebase Cloud fallback on static hosts like Vercel)
   useEffect(() => {
     if (clientServerConfig.mode === 'standalone') {
+      clientServerTransportRef.current = 'ws';
       if (wsRef.current) {
         try {
           wsRef.current.close();
@@ -1039,6 +1045,7 @@ export const POSProvider: React.FC<{
         peers: [],
         error: null,
         clientId: clientIdRef.current,
+        transport: 'ws',
       });
       return;
     }
@@ -1048,12 +1055,54 @@ export const POSProvider: React.FC<{
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
+    const activateCloudTransport = () => {
+      if (disposed) return;
+      clientServerTransportRef.current = 'cloud';
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
+      }
+      if (firebaseUser?.uid) {
+        const selfPeer: ClientServerPeer = {
+          clientId: clientIdRef.current,
+          deviceName: clientServerConfig.deviceName || 'Perangkat POS',
+          role: clientServerConfig.mode === 'server' ? 'server' : 'client',
+          connectedAt: new Date().toISOString(),
+        };
+        setClientServerStatus({
+          connectionState: cloudSyncStatus === 'error' ? 'error' : 'connected',
+          revision: cloudRevisionRef.current || 1,
+          lastSyncedAt: cloudLastSyncedAt || new Date().toISOString(),
+          peers: [selfPeer],
+          error: cloudSyncStatus === 'error' ? 'Sinkronisasi Cloud bermasalah. Coba sinkronkan ulang.' : null,
+          clientId: clientIdRef.current,
+          transport: 'cloud',
+        });
+      } else {
+        setClientServerStatus({
+          connectionState: 'error',
+          revision: 0,
+          lastSyncedAt: null,
+          peers: [],
+          error:
+            'Hosting statis (seperti Vercel) tidak menjalankan server LAN lokal. Masuk dengan Akun Google yang sama di setiap perangkat untuk sinkronisasi multi-perangkat via Cloud.',
+          clientId: clientIdRef.current,
+          transport: 'cloud',
+        });
+      }
+    };
+
     const connectWs = (isReconnect = false) => {
-      if (disposed || authRejected) return;
+      if (disposed || authRejected || clientServerTransportRef.current === 'cloud') return;
       setClientServerStatus((prev) => ({
         ...prev,
         connectionState: isReconnect ? 'reconnecting' : 'connecting',
         error: null,
+        transport: 'ws',
       }));
 
       let ws: WebSocket;
@@ -1074,6 +1123,7 @@ export const POSProvider: React.FC<{
           ws.close();
           return;
         }
+        clientServerTransportRef.current = 'ws';
         const shared = extractSharedOutletState(stateRef.current);
         lastBroadcastJsonRef.current = JSON.stringify(shared);
         ws.send(
@@ -1112,6 +1162,7 @@ export const POSProvider: React.FC<{
               ...prev,
               connectionState: 'error',
               error: msg.message || 'Kode Autentikasi Server tidak cocok.',
+              transport: 'ws',
             }));
             return;
           }
@@ -1140,6 +1191,7 @@ export const POSProvider: React.FC<{
               peers: msg.peers ?? prev.peers,
               lastSyncedAt: new Date().toISOString(),
               error: null,
+              transport: 'ws',
             }));
             return;
           }
@@ -1165,6 +1217,7 @@ export const POSProvider: React.FC<{
                 revision: msg.revision ?? prev.revision,
                 lastSyncedAt: msg.updatedAt || new Date().toISOString(),
                 error: null,
+                transport: 'ws',
               }));
             }
             return;
@@ -1175,6 +1228,7 @@ export const POSProvider: React.FC<{
               ...prev,
               connectionState: 'connected',
               peers: msg.peers ?? prev.peers,
+              transport: 'ws',
             }));
             return;
           }
@@ -1186,6 +1240,7 @@ export const POSProvider: React.FC<{
               revision: msg.revision ?? prev.revision,
               lastSyncedAt: new Date().toISOString(),
               error: null,
+              transport: 'ws',
             }));
           }
         } catch {
@@ -1194,13 +1249,14 @@ export const POSProvider: React.FC<{
       };
 
       ws.onerror = () => {
-        if (disposed) return;
+        if (disposed || clientServerTransportRef.current === 'cloud') return;
         setClientServerStatus((prev) => ({
           ...prev,
           connectionState: 'error',
           error:
             prev.error ||
             'Gagal terhubung ke server multi-perangkat. Pastikan Server aktif & alamat URL benar.',
+          transport: 'ws',
         }));
       };
 
@@ -1212,7 +1268,7 @@ export const POSProvider: React.FC<{
         if (wsRef.current === ws) {
           wsRef.current = null;
         }
-        if (disposed) return;
+        if (disposed || clientServerTransportRef.current === 'cloud') return;
         if (ev.code === 4001 || authRejected) {
           authRejected = true;
           return;
@@ -1225,7 +1281,22 @@ export const POSProvider: React.FC<{
       };
     };
 
-    connectWs(false);
+    const startTransport = async () => {
+      if (isLikelyStaticCloudHost(clientServerConfig.serverUrl)) {
+        activateCloudTransport();
+        return;
+      }
+      const probe = await testClientServerHealth(clientServerConfig.serverUrl);
+      if (disposed) return;
+      if (probe.isStaticHost) {
+        activateCloudTransport();
+        return;
+      }
+      clientServerTransportRef.current = 'ws';
+      connectWs(false);
+    };
+
+    void startTransport();
 
     return () => {
       disposed = true;
@@ -1246,11 +1317,16 @@ export const POSProvider: React.FC<{
     clientServerConfig.roomCode,
     clientServerConfig.authCode,
     clientServerConfig.deviceName,
+    firebaseUser?.uid,
+    cloudSyncStatus,
+    cloudLastSyncedAt,
   ]);
 
-  // Broadcast local shared-state changes to Server/Clients (guarded against remote echo loops)
+  // Broadcast local shared-state changes to Server/Clients (guarded against remote echo loops & static Cloud hosts)
   useEffect(() => {
     if (clientServerConfig.mode === 'standalone') return;
+    if (clientServerTransportRef.current === 'cloud') return;
+    if (isLikelyStaticCloudHost(clientServerConfig.serverUrl)) return;
     if (clientServerConfig.mode === 'client' && !clientHasSyncedOnceRef.current) return;
     if (sharedStateJson === lastBroadcastJsonRef.current) return;
     lastBroadcastJsonRef.current = sharedStateJson;
@@ -4867,6 +4943,205 @@ export const POSProvider: React.FC<{
     [state.orders, state.products, state.promos, currentUser, draft.items, appendLog, notify]
   );
 
+  const mergeOnlineOrderIntoTableBill = useCallback(
+    (onlineOrderId: string, targetOrderId?: string): Order | null => {
+      const curState = stateRef.current;
+      const onlineOrd = curState.orders.find(
+        (o) => o.id === onlineOrderId && o.status === 'open'
+      );
+      if (!onlineOrd) {
+        notify('Pesanan online tidak ditemukan atau sudah selesai.', 'error');
+        return null;
+      }
+
+      const tableMatch = onlineOrd.tableId
+        ? curState.tables.find((t) => t.id === onlineOrd.tableId)
+        : onlineOrd.tableName
+        ? curState.tables.find(
+            (t) => t.name.toLowerCase() === (onlineOrd.tableName || '').toLowerCase()
+          )
+        : undefined;
+
+      let targetOrd: Order | undefined;
+      if (targetOrderId) {
+        targetOrd = curState.orders.find(
+          (o) => o.id === targetOrderId && o.status === 'open' && o.id !== onlineOrd.id
+        );
+      }
+      if (!targetOrd && tableMatch?.activeOrderId && tableMatch.activeOrderId !== onlineOrd.id) {
+        targetOrd = curState.orders.find(
+          (o) => o.id === tableMatch.activeOrderId && o.status === 'open'
+        );
+      }
+      if (!targetOrd && (onlineOrd.tableId || onlineOrd.tableName)) {
+        targetOrd = curState.orders.find((o) => {
+          if (o.status !== 'open' || o.id === onlineOrd.id) return false;
+          if (onlineOrd.tableId && o.tableId === onlineOrd.tableId) return true;
+          if (
+            onlineOrd.tableName &&
+            o.tableName &&
+            o.tableName.toLowerCase() === onlineOrd.tableName.toLowerCase()
+          ) {
+            return true;
+          }
+          return false;
+        });
+      }
+
+      if (!targetOrd) {
+        notify('Tidak ditemukan bill aktif lain di meja yang sama.', 'error');
+        return null;
+      }
+
+      const taggedNewItems: CartItem[] = onlineOrd.items.map((it) => {
+        const cleanNote = (it.note || '').trim();
+        const nextNote = cleanNote.includes('[Tambahan Online]')
+          ? cleanNote
+          : cleanNote
+          ? `[Tambahan Online] ${cleanNote}`
+          : '[Tambahan Online]';
+        return {
+          ...it,
+          lineId: uid('onl_mrg'),
+          isSavedLine: true,
+          note: nextNote,
+        };
+      });
+
+      const mergedItems: CartItem[] = [...targetOrd.items, ...taggedNewItems];
+      const sub = mergedItems.reduce((s, i) => s + i.unitPrice * i.qty, 0);
+      const itemDisc = mergedItems.reduce((s, i) => s + calcCartLineDiscount(i), 0);
+      const oldItemDisc = targetOrd.items.reduce((s, i) => s + calcCartLineDiscount(i), 0);
+      const existingOrderLevelDisc = Math.max(0, (targetOrd.discountAmount || 0) - oldItemDisc);
+      const totalDisc = Math.min(sub, itemDisc + existingOrderLevelDisc);
+      const pointsDisc = Math.min(
+        Math.max(0, sub - totalDisc),
+        targetOrd.pointsDiscountAmount || 0
+      );
+      const afterDisc = Math.max(0, sub - totalDisc - pointsDisc);
+      const srv = Math.round((afterDisc * (curState.settings.servicePercent || 0)) / 100);
+      const tax = Math.round(((afterDisc + srv) * (curState.settings.taxPercent || 0)) / 100);
+      const total = afterDisc + srv + tax;
+
+      const addedNoteParts = [
+        `Tambahan Online #${onlineOrd.orderNumber}`,
+        onlineOrd.customerName &&
+        onlineOrd.customerName !== 'Pelanggan Online' &&
+        onlineOrd.customerName !== targetOrd.customerName
+          ? `(${onlineOrd.customerName})`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const mergedNotes = [targetOrd.notes, addedNoteParts].filter(Boolean).join(' · ');
+      const nowIso = new Date().toISOString();
+
+      const updatedTarget: Order = {
+        ...targetOrd,
+        items: mergedItems,
+        subtotal: sub,
+        itemDiscountTotal: itemDisc,
+        discountAmount: totalDisc,
+        pointsDiscountAmount: pointsDisc,
+        serviceAmount: srv,
+        taxAmount: tax,
+        total,
+        notes: mergedNotes,
+        updatedAt: nowIso,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        orders: prev.orders
+          .filter((o) => o.id !== onlineOrd.id)
+          .map((o) => (o.id === targetOrd!.id ? updatedTarget : o)),
+        tables: prev.tables.map((tb) => {
+          const isTargetTable =
+            (targetOrd!.tableId && tb.id === targetOrd!.tableId) ||
+            (tableMatch && tb.id === tableMatch.id);
+          if (isTargetTable) {
+            return { ...tb, status: 'occupied' as const, activeOrderId: updatedTarget.id };
+          }
+          return tb;
+        }),
+      }));
+
+      // Perbarui tampilan draft jika kasir sedang membuka salah satu dari kedua pesanan ini
+      setDraft((prev) => {
+        if (prev.editingOrderId === targetOrd!.id || prev.editingOrderId === onlineOrd.id) {
+          return {
+            ...prev,
+            editingOrderId: updatedTarget.id,
+            editingOrderNumber: updatedTarget.orderNumber,
+            orderType: updatedTarget.orderType,
+            tableId: updatedTarget.tableId || '',
+            tableName: updatedTarget.tableName || '',
+            customerId: updatedTarget.customerId,
+            customerName: updatedTarget.customerName,
+            notes: updatedTarget.notes || '',
+            items: updatedTarget.items.map((it) => ({ ...it })),
+          };
+        }
+        return prev;
+      });
+
+      // Sinkronkan status pelacakan ke bill tujuan (tanpa memunculkan status "Dibatalkan" ke pelanggan)
+      if (onlineOrd.onlineOrderId) {
+        const slug = getEffectiveOutletSlug(curState.settings);
+        const ownerKey = getOrCreateOnlineOwnerKey(curState.settings.onlineOrderOwnerKey);
+        const statusPatch = {
+          status: 'diterima' as const,
+          posOrderNumber: updatedTarget.orderNumber,
+          posQueueNumber: updatedTarget.queueNumber,
+          posStatus: 'open' as const,
+        };
+        void updateOnlineOrderStatusApi(slug, ownerKey, onlineOrd.onlineOrderId, statusPatch);
+        if (firebaseUser?.uid) {
+          void updateOnlineOrderStatusInFirestore(slug, onlineOrd.onlineOrderId, {
+            ...statusPatch,
+            ackedByPos: true,
+          });
+        }
+        saveLocalOrderTracking({
+          id: onlineOrd.onlineOrderId,
+          slug,
+          createdAt: onlineOrd.createdAt,
+          source: onlineOrd.onlineOrderSource || 'web',
+          orderType: onlineOrd.orderType,
+          tableId: onlineOrd.tableId,
+          tableName: onlineOrd.tableName,
+          customerName: onlineOrd.customerName,
+          customerPhone: onlineOrd.customerPhone,
+          notes: onlineOrd.notes,
+          paymentChoice: onlineOrd.onlinePaymentChoice || 'Bayar di Kasir',
+          items: onlineOrd.items,
+          subtotal: onlineOrd.subtotal,
+          serviceAmount: onlineOrd.serviceAmount,
+          taxAmount: onlineOrd.taxAmount,
+          total: onlineOrd.total,
+          status: 'diterima',
+          posOrderNumber: updatedTarget.orderNumber,
+          posQueueNumber: updatedTarget.queueNumber,
+          posStatus: 'open',
+        });
+      }
+
+      setOnlineOrderAlert((prev) => (prev?.id === onlineOrd.id ? null : prev));
+
+      appendLog(
+        'Gabung Tambahan Online',
+        `${onlineOrd.orderNumber} digabung ke bill ${updatedTarget.orderNumber}${updatedTarget.tableName ? ` (${updatedTarget.tableName})` : ''}`,
+        'order'
+      );
+      notify(
+        `Tambahan online #${onlineOrd.orderNumber} berhasil digabung ke bill #${updatedTarget.orderNumber}${updatedTarget.tableName ? ` (${updatedTarget.tableName})` : ''}.`,
+        'success'
+      );
+      return updatedTarget;
+    },
+    [appendLog, notify, firebaseUser?.uid]
+  );
+
   const splitBillPay = useCallback(
     ({
       selectedLines,
@@ -7117,7 +7392,30 @@ export const POSProvider: React.FC<{
         setDraft(createEmptyDraft(localRestored.settings.businessType || 'fnb'));
         _setActiveNav('pos');
         if (next.mode === 'server') {
-          const shared = extractSharedOutletState(localRestored);
+          if (isLikelyStaticCloudHost(next.serverUrl) || clientServerTransportRef.current === 'cloud') {
+            if (firebaseUser?.uid && flushCloudDiffRef.current) {
+              void flushCloudDiffRef.current(firebaseUser.uid, true);
+            }
+          } else {
+            const shared = extractSharedOutletState(localRestored);
+            void pushRoomStateHttp(
+              next.serverUrl,
+              next.roomCode,
+              clientIdRef.current,
+              shared,
+              next.authCode,
+              'server'
+            );
+          }
+        }
+      } else if (next.mode === 'server') {
+        if (isLikelyStaticCloudHost(next.serverUrl) || clientServerTransportRef.current === 'cloud') {
+          if (firebaseUser?.uid && flushCloudDiffRef.current) {
+            void flushCloudDiffRef.current(firebaseUser.uid, true);
+          }
+        } else {
+          const shared = extractSharedOutletState(stateRef.current);
+          lastBroadcastJsonRef.current = JSON.stringify(shared);
           void pushRoomStateHttp(
             next.serverUrl,
             next.roomCode,
@@ -7127,22 +7425,11 @@ export const POSProvider: React.FC<{
             'server'
           );
         }
-      } else if (next.mode === 'server') {
-        const shared = extractSharedOutletState(stateRef.current);
-        lastBroadcastJsonRef.current = JSON.stringify(shared);
-        void pushRoomStateHttp(
-          next.serverUrl,
-          next.roomCode,
-          clientIdRef.current,
-          shared,
-          next.authCode,
-          'server'
-        );
       }
 
       notify('Konfigurasi Client-Server diperbarui.', 'info');
     },
-    [clientServerConfig, notify]
+    [clientServerConfig, firebaseUser?.uid, notify]
   );
 
   const connectAsClient = useCallback(
@@ -7240,6 +7527,22 @@ export const POSProvider: React.FC<{
       notify('Aktifkan mode Server atau Client terlebih dahulu.', 'error');
       return;
     }
+    if (
+      clientServerTransportRef.current === 'cloud' ||
+      isLikelyStaticCloudHost(clientServerConfig.serverUrl)
+    ) {
+      if (!firebaseUser?.uid) {
+        notify('Masuk dengan Akun Google terlebih dahulu untuk sinkronisasi Cloud.', 'info');
+        return;
+      }
+      cloudReadyForWritesRef.current = true;
+      if (flushCloudDiffRef.current) {
+        void flushCloudDiffRef.current(firebaseUser.uid, true).then(() => {
+          notify('Seluruh data outlet disinkronkan via Google Cloud.', 'success');
+        });
+      }
+      return;
+    }
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       notify('Koneksi ke Server belum aktif.', 'error');
@@ -7256,10 +7559,25 @@ export const POSProvider: React.FC<{
       })
     );
     notify('Seluruh data outlet dikirim ke Server.', 'success');
-  }, [clientServerConfig.mode, clientServerConfig.roomCode, notify]);
+  }, [clientServerConfig.mode, clientServerConfig.roomCode, clientServerConfig.serverUrl, firebaseUser?.uid, notify]);
 
   const pullStateFromServer = useCallback(async () => {
     if (clientServerConfig.mode === 'standalone') return;
+    if (
+      clientServerTransportRef.current === 'cloud' ||
+      isLikelyStaticCloudHost(clientServerConfig.serverUrl)
+    ) {
+      if (!firebaseUser?.uid) {
+        notify('Masuk dengan Akun Google terlebih dahulu untuk sinkronisasi Cloud.', 'info');
+        return;
+      }
+      cloudReadyForWritesRef.current = true;
+      if (flushCloudDiffRef.current) {
+        await flushCloudDiffRef.current(firebaseUser.uid, true);
+      }
+      notify('Data outlet tersinkronisasi real-time via Google Cloud.', 'success');
+      return;
+    }
     const res = await fetchServerRoomSnapshot(
       clientServerConfig.serverUrl,
       clientServerConfig.roomCode
@@ -7284,7 +7602,7 @@ export const POSProvider: React.FC<{
       lastSyncedAt: new Date().toISOString(),
     }));
     notify('Data terbaru berhasil disinkronkan dari Server.', 'success');
-  }, [clientServerConfig.mode, clientServerConfig.serverUrl, clientServerConfig.roomCode, notify]);
+  }, [clientServerConfig.mode, clientServerConfig.serverUrl, clientServerConfig.roomCode, firebaseUser?.uid, notify]);
 
   // === Google Cloud Sync (Firebase Auth + Firestore Real-Time) ===
   const applyCloudSectionToState = useCallback(
@@ -7968,6 +8286,8 @@ export const POSProvider: React.FC<{
     }
   }, [notify]);
 
+  flushCloudDiffRef.current = flushCloudDiff;
+
   const syncNowToCloud = useCallback(async () => {
     if (!firebaseUser?.uid) {
       notify('Masuk dengan Akun Google terlebih dahulu.', 'info');
@@ -8544,6 +8864,7 @@ export const POSProvider: React.FC<{
         addOrderInstallmentPayment,
         updateOrderSpk,
         mergeOpenOrders,
+        mergeOnlineOrderIntoTableBill,
         splitBillPay,
         voidOrder,
         canVoidOrders,

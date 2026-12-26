@@ -22,6 +22,7 @@ export interface ClientServerStatus {
   lastSyncedAt?: string | null;
   error?: string | null;
   clientId: string;
+  transport?: 'ws' | 'cloud';
 }
 
 const CS_CONFIG_KEY = 'ezpos_client_server_config_v1';
@@ -223,12 +224,39 @@ export function parseClientJoinUrl(rawUrl: string): {
   }
 }
 
+export function isLikelyStaticCloudHost(serverUrl?: string): boolean {
+  const raw = (serverUrl || getDefaultServerOrigin()).trim().toLowerCase();
+  try {
+    const withProto = /^https?:\/\//i.test(raw) ? raw : `http://${raw}`;
+    const host = new URL(withProto).hostname;
+    return (
+      host.endsWith('.vercel.app') ||
+      host.endsWith('.netlify.app') ||
+      host.endsWith('.pages.dev') ||
+      host.endsWith('.web.app') ||
+      host.endsWith('.firebaseapp.com') ||
+      host.endsWith('.github.io')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function testClientServerHealth(
   serverUrl: string
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; isStaticHost?: boolean }> {
   const base = normalizeServerHttpUrl(serverUrl);
   try {
     const res = await fetch(`${base}/api/cs/health`, { method: 'GET' });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+      return {
+        ok: false,
+        isStaticHost: true,
+        message:
+          'Hosting ini tidak menjalankan server LAN lokal. Gunakan Google Cloud Sync (Firebase) dengan Akun Google yang sama untuk multi-perangkat.',
+      };
+    }
     if (!res.ok) {
       return { ok: false, message: `Server merespons HTTP ${res.status}.` };
     }
@@ -240,6 +268,14 @@ export async function testClientServerHealth(
         : 'Server tidak merespons dengan benar.',
     };
   } catch (err) {
+    if (isLikelyStaticCloudHost(base)) {
+      return {
+        ok: false,
+        isStaticHost: true,
+        message:
+          'Hosting ini tidak menjalankan server LAN lokal. Gunakan Google Cloud Sync (Firebase) dengan Akun Google yang sama untuk multi-perangkat.',
+      };
+    }
     return {
       ok: false,
       message: `Gagal terhubung ke ${base}: ${(err as Error)?.message || 'Network error'}`,
@@ -259,6 +295,7 @@ export async function pairClientWithServer(params: {
   revision?: number;
   sharedState?: unknown;
   peers?: ClientServerPeer[];
+  isStaticHost?: boolean;
 }> {
   const base = normalizeServerHttpUrl(params.serverUrl);
   const room = normalizeRoomCode(params.roomCode);
@@ -272,6 +309,15 @@ export async function pairClientWithServer(params: {
         deviceName: params.deviceName || 'Client',
       }),
     });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+      return {
+        ok: false,
+        isStaticHost: true,
+        message:
+          'Hosting statis (seperti Vercel) tidak menjalankan server LAN lokal. Masuk dengan Akun Google yang sama di menu Pengaturan → Integrasi untuk sinkronisasi multi-perangkat Cloud, atau masukkan IP server LAN lokal.',
+      };
+    }
     const json = (await res.json()) as {
       ok?: boolean;
       message?: string;
@@ -298,7 +344,10 @@ export async function pairClientWithServer(params: {
   } catch (err) {
     return {
       ok: false,
-      message: `Gagal menghubungi Server: ${(err as Error)?.message || 'Network error'}`,
+      isStaticHost: isLikelyStaticCloudHost(base),
+      message: isLikelyStaticCloudHost(base)
+        ? 'Hosting statis (seperti Vercel) tidak menjalankan server LAN lokal. Masuk dengan Akun Google yang sama untuk sinkronisasi multi-perangkat Cloud.'
+        : `Gagal menghubungi Server: ${(err as Error)?.message || 'Network error'}`,
     };
   }
 }

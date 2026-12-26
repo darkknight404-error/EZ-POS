@@ -90,6 +90,7 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
     clearDraft,
     saveDraftAsOpenOrder,
     loadOrderToDraft,
+    mergeOnlineOrderIntoTableBill,
     moveTableOrder,
     buildPreviewOrder,
     notify,
@@ -101,6 +102,7 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
   const [pesananTab, setPesananTab] = useState<'pos' | 'online'>('pos');
   const [pesananSearch, setPesananSearch] = useState('');
   const [pesananSortDir, setPesananSortDir] = useState<'desc' | 'asc'>('desc');
+  const [dismissedMergeIds, setDismissedMergeIds] = useState<string[]>([]);
   const [showTableModal, setShowTableModal] = useState(false);
   const [tableAreaFilter, setTableAreaFilter] = useState<string>('Semua');
   const [movingFromTableId, setMovingFromTableId] = useState<string | null>(null);
@@ -2636,6 +2638,35 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
             return pesananSortDir === 'asc' ? diff : -diff;
           });
 
+        const findTableConflict = (ord: Order): Order | null => {
+          if (!tablesEnabled || !ord.isOnlineOrder) return null;
+          if (!ord.tableId && !ord.tableName) return null;
+          const tableObj = ord.tableId
+            ? state.tables.find((t) => t.id === ord.tableId)
+            : state.tables.find(
+                (t) => t.name.toLowerCase() === (ord.tableName || '').toLowerCase()
+              );
+          if (tableObj?.activeOrderId && tableObj.activeOrderId !== ord.id) {
+            const byActive = openOrders.find((o) => o.id === tableObj.activeOrderId);
+            if (byActive) return byActive;
+          }
+          return (
+            openOrders.find((o) => {
+              if (o.id === ord.id) return false;
+              if (ord.tableId && o.tableId === ord.tableId) return true;
+              if (
+                ord.tableName &&
+                o.tableName &&
+                o.tableName.toLowerCase() === ord.tableName.toLowerCase()
+              ) {
+                return true;
+              }
+              return false;
+            }) || null
+          );
+        };
+        const showMergeActionCol = pesananTab === 'online' && tablesEnabled;
+
         return (
           <div className="fixed inset-0 z-50 flex flex-col bg-[#eef2f7]">
             {/* Top Header Bar */}
@@ -2747,13 +2778,21 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
                     {!hideOrderTotal && (
                       <th className="py-3.5 px-4 text-right">Total</th>
                     )}
+                    {showMergeActionCol && (
+                      <th className="py-3.5 px-4 text-center">Bill Meja</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-xs sm:text-sm">
                   {filteredList.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={5 + (tablesEnabled ? 1 : 0) + (!hideOrderTotal ? 1 : 0)}
+                        colSpan={
+                          5 +
+                          (tablesEnabled ? 1 : 0) +
+                          (!hideOrderTotal ? 1 : 0) +
+                          (showMergeActionCol ? 1 : 0)
+                        }
                         className="py-16 px-6 text-center"
                       >
                         <div className="flex flex-col items-center gap-2 text-slate-400">
@@ -2780,6 +2819,8 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
                   ) : (
                     filteredList.map((ord) => {
                       const isCurrentEditing = draft.editingOrderId === ord.id;
+                      const conflictBill = showMergeActionCol ? findTableConflict(ord) : null;
+                      const isDismissed = dismissedMergeIds.includes(ord.id);
                       return (
                         <tr
                           key={ord.id}
@@ -2826,12 +2867,60 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
                           </td>
                           {tablesEnabled && (
                             <td className="py-4 px-4 text-center font-bold text-slate-800">
-                              {ord.tableName || '-'}
+                              <div>{ord.tableName || '-'}</div>
+                              {conflictBill && !isDismissed && (
+                                <span className="mt-1 inline-block rounded-md bg-amber-100 text-amber-800 border border-amber-200 px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap">
+                                  Ada bill #{conflictBill.orderNumber}
+                                </span>
+                              )}
                             </td>
                           )}
                           {!hideOrderTotal && (
                             <td className="py-4 px-4 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
                               {formatRupiah(ord.total)}
+                            </td>
+                          )}
+                          {showMergeActionCol && (
+                            <td
+                              className="py-3 px-3 text-center whitespace-nowrap"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {conflictBill && !isDismissed ? (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const merged = mergeOnlineOrderIntoTableBill(
+                                        ord.id,
+                                        conflictBill.id
+                                      );
+                                      if (merged) {
+                                        loadOrderToDraft(merged.id);
+                                      }
+                                    }}
+                                    className="rounded-lg bg-[#1d5bd6] hover:bg-[#1749b0] text-white px-2.5 py-1.5 text-[11px] font-bold transition"
+                                  >
+                                    Gabung ke Meja
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDismissedMergeIds((prev) =>
+                                        prev.includes(ord.id) ? prev : [...prev, ord.id]
+                                      )
+                                    }
+                                    className="rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 px-2.5 py-1.5 text-[11px] font-bold transition"
+                                  >
+                                    Pisah Bill
+                                  </button>
+                                </div>
+                              ) : conflictBill && isDismissed ? (
+                                <span className="inline-block rounded-md bg-slate-100 text-slate-600 px-2 py-1 text-[10px] font-bold">
+                                  Dipisah
+                                </span>
+                              ) : (
+                                <span className="text-xs text-slate-400">-</span>
+                              )}
                             </td>
                           )}
                         </tr>

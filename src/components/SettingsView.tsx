@@ -56,6 +56,7 @@ import {
   buildClientJoinLink,
   ClientServerMode,
   generatePairingAuthCode,
+  isLikelyStaticCloudHost,
   testClientServerHealth,
 } from '../utils/clientServerSync';
 import {
@@ -2308,14 +2309,82 @@ export const SettingsView: React.FC = () => {
                     }`}
                   />
                   {clientServerStatus.connectionState === 'connected'
-                    ? 'Terhubung'
+                    ? clientServerStatus.transport === 'cloud'
+                      ? 'Terhubung (Cloud)'
+                      : 'Terhubung'
                     : clientServerStatus.connectionState === 'standalone'
                     ? 'Standalone (Lokal)'
                     : clientServerStatus.connectionState === 'error'
-                    ? 'Terputus'
+                    ? clientServerStatus.transport === 'cloud'
+                      ? 'Perlu Login Google'
+                      : 'Terputus'
                     : 'Menghubungkan...'}
                 </span>
               </div>
+
+              {(clientServerStatus.transport === 'cloud' ||
+                isLikelyStaticCloudHost(csForm.serverUrl)) && (
+                <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Cloud className="w-5 h-5 text-[#1d5bd6] shrink-0 mt-0.5" />
+                    <div className="text-xs text-slate-800 leading-relaxed">
+                      {firebaseUser ? (
+                        <>
+                          <p className="font-extrabold text-[#1d5bd6]">
+                            Mode Multi-Perangkat Cloud (Firebase) Aktif
+                          </p>
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            Hosting seperti Vercel tidak menjalankan server LAN lokal, sehingga perangkat
+                            otomatis sinkron real-time lewat <strong>{firebaseUser.email}</strong>.
+                            Cukup login dengan <strong>Akun Google yang sama</strong> di HP, tablet, atau PC lain.
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="font-extrabold text-[#1d5bd6]">
+                            Hosting Statis (Vercel) Terdeteksi — Gunakan Cloud Sync
+                          </p>
+                          <p className="text-[11px] text-slate-600 mt-0.5">
+                            Vercel tidak menjalankan server LAN lokal (<code>/api/cs/*</code>), sehingga
+                            pairing IP/QR LAN tidak tersedia di domain ini. Masuk dengan{' '}
+                            <strong>Akun Google</strong> yang sama di setiap perangkat untuk sinkronisasi
+                            real-time otomatis, atau isi IP server LAN lokal (contoh{' '}
+                            <code>http://192.168.1.10:3000</code>).
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {firebaseUser ? (
+                      <button
+                        type="button"
+                        onClick={() => void syncNowToCloud()}
+                        className="rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-3.5 py-2 text-xs font-bold text-white whitespace-nowrap"
+                      >
+                        Sinkronkan Sekarang
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void signInCloudGoogle()}
+                          className="rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-3.5 py-2 text-xs font-bold text-white whitespace-nowrap"
+                        >
+                          Masuk Google
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('integrations')}
+                          className="rounded-xl border border-blue-200 bg-white hover:bg-blue-50 px-3 py-2 text-xs font-bold text-[#1d5bd6] whitespace-nowrap"
+                        >
+                          Integrasi
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* 3 Mode Picker */}
               <div>
@@ -2480,7 +2549,16 @@ export const SettingsView: React.FC = () => {
                     setTestingCs(true);
                     const res = await testClientServerHealth(csForm.serverUrl);
                     setTestingCs(false);
-                    notify(res.message, res.ok ? 'success' : 'error');
+                    if (res.isStaticHost) {
+                      notify(
+                        firebaseUser
+                          ? 'Vercel memakai mode Cloud (Firebase) otomatis — sinkronisasi multi-perangkat sudah aktif.'
+                          : res.message,
+                        firebaseUser ? 'info' : 'error'
+                      );
+                    } else {
+                      notify(res.message, res.ok ? 'success' : 'error');
+                    }
                   }}
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/85 ring-1 ring-blue-200/40 bg-white/55 hover:border-[#1d5bd6] px-4 py-2.5 text-xs font-bold text-slate-700 min-h-[44px] disabled:opacity-50"
                 >
@@ -2604,7 +2682,21 @@ export const SettingsView: React.FC = () => {
                   )}
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  Scan QR Code ini langsung pakai kamera HP atau dari halaman <strong>Login &rarr; Mode Client</strong> di tablet/PC lain untuk langsung terhubung otomatis tanpa ketik kode.
+                  {clientServerStatus.transport === 'cloud' ||
+                  isLikelyStaticCloudHost(csForm.serverUrl) ? (
+                    <>
+                      Di hosting <strong>Vercel</strong>, tidak perlu scan QR LAN: cukup buka{' '}
+                      <strong>{csForm.serverUrl}</strong> di HP/tablet/PC lain lalu login dengan{' '}
+                      <strong>Akun Google yang sama</strong>. QR di bawah khusus jika memakai server
+                      LAN lokal (contoh <code>http://192.168.1.10:3000</code>).
+                    </>
+                  ) : (
+                    <>
+                      Scan QR Code ini langsung pakai kamera HP atau dari halaman{' '}
+                      <strong>Login &rarr; Mode Client</strong> di tablet/PC lain untuk langsung
+                      terhubung otomatis tanpa ketik kode.
+                    </>
+                  )}
                 </p>
                 {clientServerConfig.mode !== 'server' && (
                   <button
