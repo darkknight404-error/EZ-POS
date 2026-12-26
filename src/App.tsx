@@ -102,10 +102,17 @@ const POSShell: React.FC = () => {
     printerAlert,
     triggerPrinterAlert,
     dismissPrinterAlert,
+    onlineOrderAlert,
+    dismissOnlineOrderAlert,
+    loadOrderToDraft,
     setRequestedSettingsTab,
   } = usePOS();
   const lang = state.settings.language;
-  const { supportsSpkAndDp, isPercetakan } = getBusinessFeatures(state.settings);
+  const { supportsSpkAndDp, isPercetakan, tablesEnabled } = getBusinessFeatures(state.settings);
+  const openOnlineOrdersCount = useMemo(
+    () => state.orders.filter((o) => o.status === 'open' && o.isOnlineOrder).length,
+    [state.orders]
+  );
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [receiptState, setReceiptState] = useState<{
     order: Order | null;
@@ -534,6 +541,18 @@ const POSShell: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {openOnlineOrdersCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveNav('order')}
+                    title="Ada pesanan online masuk yang menunggu diproses"
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold bg-[#1d5bd6] text-white hover:bg-[#1749b0] transition-colors shadow-xs animate-pulse"
+                  >
+                    <Bell className="w-3 h-3" />
+                    <span>{openOnlineOrdersCount} Order Online</span>
+                  </button>
+                )}
+
                 {(canVoidOrders || canEditSavedBills) && pendingApprovalCount > 0 && (
                   <button
                     type="button"
@@ -747,6 +766,77 @@ const POSShell: React.FC = () => {
                 className="flex-1 rounded-xl bg-red-600/95 hover:bg-red-700 py-2.5 px-3 text-xs font-bold text-white min-h-[42px] transition"
               >
                 Mengerti
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Live Incoming Online Order Alert Card */}
+      {onlineOrderAlert && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          className="fixed bottom-20 md:bottom-5 right-3 left-3 md:left-auto md:right-5 z-[65] md:w-[360px] rounded-2xl bg-white border-2 border-[#1d5bd6] shadow-2xl overflow-hidden"
+        >
+          <div className="bg-gradient-to-r from-[#1a56d4] to-[#113ea3] text-white px-4 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold">
+              <Bell className="w-4 h-4 text-amber-300 animate-bounce" />
+              <span>Order Online Baru Masuk!</span>
+            </div>
+            <span className="text-[11px] font-mono-num font-bold text-blue-100">
+              #{onlineOrderAlert.orderNumber}
+            </span>
+          </div>
+          <div className="p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-sm font-extrabold text-slate-900 truncate">
+                  {onlineOrderAlert.customerName || 'Pelanggan Online'}
+                  {tablesEnabled && onlineOrderAlert.tableName
+                    ? ` · ${onlineOrderAlert.tableName}`
+                    : ''}
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {onlineOrderAlert.orderType} ·{' '}
+                  {onlineOrderAlert.items.reduce((s, it) => s + it.qty, 0)} item
+                  {onlineOrderAlert.onlinePaymentChoice
+                    ? ` · ${onlineOrderAlert.onlinePaymentChoice}`
+                    : ''}
+                </p>
+              </div>
+              <span className="text-sm font-extrabold font-mono-num text-[#1d5bd6] shrink-0">
+                {formatRupiah(onlineOrderAlert.total)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  loadOrderToDraft(onlineOrderAlert.id);
+                  setActiveNav('pos');
+                  dismissOnlineOrderAlert();
+                }}
+                className="flex-1 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white py-2.5 px-3 text-xs font-extrabold transition"
+              >
+                Buka Pesanan
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNav('order');
+                  dismissOnlineOrderAlert();
+                }}
+                className="rounded-xl border border-blue-200 hover:bg-blue-50 text-[#1d5bd6] py-2.5 px-3 text-xs font-bold transition"
+              >
+                Semua
+              </button>
+              <button
+                type="button"
+                onClick={dismissOnlineOrderAlert}
+                className="rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-600 py-2.5 px-3 text-xs font-bold transition"
+              >
+                Tutup
               </button>
             </div>
           </div>

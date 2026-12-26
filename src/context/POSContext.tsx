@@ -162,6 +162,7 @@ import {
   LEGACY_ONLINE_ORDER_DOMAIN,
   normalizeBaseDomain,
   ONLINE_ORDER_CHANNEL_NAME,
+  playOnlineOrderChime,
   PublicStorefrontPayload,
   publishStorefrontApi,
   publishStorefrontToFirestore,
@@ -633,6 +634,8 @@ interface POSContextValue {
   printerAlert: PrinterAlertState | null;
   triggerPrinterAlert: (message: string, title?: string) => void;
   dismissPrinterAlert: () => void;
+  onlineOrderAlert: Order | null;
+  dismissOnlineOrderAlert: () => void;
 
   // Auth & Registration
   registerOwnerAccount: (params: {
@@ -946,6 +949,9 @@ export const POSProvider: React.FC<{
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(() => loadSyncQueue().length);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [printerAlert, setPrinterAlert] = useState<PrinterAlertState | null>(null);
+  const [onlineOrderAlert, setOnlineOrderAlert] = useState<Order | null>(null);
+  const seenOnlineOrderIdsRef = useRef<Set<string>>(new Set());
+  const dismissOnlineOrderAlert = useCallback(() => setOnlineOrderAlert(null), []);
 
   // Pending Approval Request Prompt (when kasir without delete permission reduces/removes saved bill lines)
   const [pendingApprovalPrompt, setPendingApprovalPrompt] =
@@ -8070,153 +8076,147 @@ export const POSProvider: React.FC<{
   const ingestIncomingOnlineOrders = useCallback(
     (incomingList: IncomingOnlineOrderPayload[]) => {
       if (!incomingList.length) return;
-      const slug = getEffectiveOutletSlug(stateRef.current.settings);
-      const ownerKey = getOrCreateOnlineOwnerKey(stateRef.current.settings.onlineOrderOwnerKey);
+      const curState = stateRef.current;
+      const slug = getEffectiveOutletSlug(curState.settings);
+      const ownerKey = getOrCreateOnlineOwnerKey(curState.settings.onlineOrderOwnerKey);
       const existingOnlineIds = new Set(
-        stateRef.current.orders
+        curState.orders
           .map((o) => o.onlineOrderId || o.id)
           .filter(Boolean)
       );
       const fresh = incomingList.filter(
-        (inc) => inc && inc.id && !existingOnlineIds.has(inc.id)
+        (inc) =>
+          inc &&
+          inc.id &&
+          !existingOnlineIds.has(inc.id) &&
+          !seenOnlineOrderIdsRef.current.has(inc.id)
       );
       if (!fresh.length) {
-        const dupIds = incomingList.map((o) => o.id);
-        void ackOnlineOrdersApi(slug, ownerKey, dupIds);
-        if (firebaseUser?.uid) {
-          void ackOnlineOrdersInFirestore(slug, dupIds);
+        const dupIds = incomingList.map((o) => o.id).filter(Boolean);
+        if (dupIds.length > 0) {
+          void ackOnlineOrdersApi(slug, ownerKey, dupIds);
+          if (firebaseUser?.uid) {
+            void ackOnlineOrdersInFirestore(slug, dupIds);
+          }
         }
         return;
       }
 
       const nowIso = new Date().toISOString();
       const today = nowIso.slice(0, 10);
+      let seqNext = curState.settings.orderNumberNext || 1;
+      let qLastDate = curState.settings.queueLastDate;
+      let qCounter = curState.settings.queueCounter || 0;
+      const ingestFeatures = getBusinessFeatures(curState.settings);
+      const activeShiftId = curState.shifts.find((sh) => sh.status === 'open')?.id;
+
       const createdOrders: Order[] = [];
+      const trackingUpdates: Array<{
+        inc: IncomingOnlineOrderPayload;
+        ord: Order;
+      }> = [];
+
+      for (const inc of fresh) {
+        seenOnlineOrderIdsRef.current.add(inc.id);
+
+        const nextOrderNumber = formatCustomOrderNumber({
+          prefix: curState.settings.orderNumberPrefix,
+          includeDate: curState.settings.orderNumberIncludeDate,
+          seqNumber: seqNext,
+        });
+        seqNext += 1;
+
+        let nextQueue: number | undefined;
+        if (curState.settings.autoQueueNumber) {
+          qCounter = qLastDate === today ? qCounter + 1 : 1;
+          qLastDate = today;
+          nextQueue = qCounter;
+        }
+
+        const matchedTable =
+          ingestFeatures.tablesEnabled && (inc.tableId || inc.tableName)
+            ? curState.tables.find(
+                (t) =>
+                  (inc.tableId && t.id === inc.tableId) ||
+                  (inc.tableName && t.name.toLowerCase() === inc.tableName.toLowerCase())
+              )
+            : undefined;
+
+        const ord: Order = {
+          id: uid('ord'),
+          orderNumber: nextOrderNumber,
+          queueNumber: nextQueue,
+          createdAt: inc.createdAt || nowIso,
+          updatedAt: nowIso,
+          status: 'open',
+          orderType:
+            inc.orderType ||
+            (ingestFeatures.tablesEnabled && matchedTable
+              ? 'Dine In'
+              : ingestFeatures.profile.defaultOrderType),
+          tableId: ingestFeatures.tablesEnabled ? matchedTable?.id : undefined,
+          tableName: ingestFeatures.tablesEnabled
+            ? matchedTable?.name || inc.tableName
+            : undefined,
+          customerName: inc.customerName || 'Pelanggan Online',
+          customerPhone: inc.customerPhone,
+          guestCount: 1,
+          cashierId: 'online_order',
+          cashierName: 'Order Online',
+          shiftId: activeShiftId,
+          items: (inc.items || []).map((it) => ({ ...it, isSavedLine: true })),
+          subtotal: inc.subtotal || 0,
+          discountAmount: 0,
+          taxAmount: inc.taxAmount || 0,
+          serviceAmount: inc.serviceAmount || 0,
+          total: inc.total || 0,
+          payments: [],
+          notes: [
+            inc.notes,
+            `Order Online (${inc.paymentChoice})`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          isOnlineOrder: true,
+          onlineOrderId: inc.id,
+          onlineOrderSource:
+            ingestFeatures.tablesEnabled && (inc.source === 'qr_table' || matchedTable)
+              ? 'qr_table'
+              : 'web',
+          onlinePaymentChoice: inc.paymentChoice,
+        };
+
+        createdOrders.push(ord);
+        trackingUpdates.push({ inc, ord });
+      }
 
       setState((prev) => {
         const curExisting = new Set(
           prev.orders.map((o) => o.onlineOrderId || o.id).filter(Boolean)
         );
-        let seqNext = prev.settings.orderNumberNext || 1;
-        let qLastDate = prev.settings.queueLastDate;
-        let qCounter = prev.settings.queueCounter || 0;
-        const addedOrders: Order[] = [];
+        const toAdd = createdOrders.filter(
+          (o) => !curExisting.has(o.onlineOrderId || o.id)
+        );
+        if (!toAdd.length) return prev;
+
         let nextTables = [...prev.tables];
-
-        for (const inc of fresh) {
-          if (curExisting.has(inc.id)) continue;
-          curExisting.add(inc.id);
-
-          const nextOrderNumber = formatCustomOrderNumber({
-            prefix: prev.settings.orderNumberPrefix,
-            includeDate: prev.settings.orderNumberIncludeDate,
-            seqNumber: seqNext,
-          });
-          seqNext += 1;
-
-          let nextQueue: number | undefined;
-          if (prev.settings.autoQueueNumber) {
-            qCounter = qLastDate === today ? qCounter + 1 : 1;
-            qLastDate = today;
-            nextQueue = qCounter;
-          }
-
-          const ingestFeatures = getBusinessFeatures(prev.settings);
-          const matchedTable =
-            ingestFeatures.tablesEnabled && (inc.tableId || inc.tableName)
-              ? nextTables.find(
-                  (t) =>
-                    (inc.tableId && t.id === inc.tableId) ||
-                    (inc.tableName && t.name.toLowerCase() === inc.tableName.toLowerCase())
-                )
-              : undefined;
-
-          const ord: Order = {
-            id: uid('ord'),
-            orderNumber: nextOrderNumber,
-            queueNumber: nextQueue,
-            createdAt: inc.createdAt || nowIso,
-            updatedAt: nowIso,
-            status: 'open',
-            orderType:
-              inc.orderType ||
-              (ingestFeatures.tablesEnabled && matchedTable
-                ? 'Dine In'
-                : ingestFeatures.profile.defaultOrderType),
-            tableId: ingestFeatures.tablesEnabled ? matchedTable?.id : undefined,
-            tableName: ingestFeatures.tablesEnabled
-              ? matchedTable?.name || inc.tableName
-              : undefined,
-            customerName: inc.customerName || 'Pelanggan Online',
-            customerPhone: inc.customerPhone,
-            guestCount: 1,
-            cashierId: 'online_order',
-            cashierName: 'Order Online',
-            shiftId: prev.shifts.find((sh) => sh.status === 'open')?.id,
-            items: (inc.items || []).map((it) => ({ ...it, isSavedLine: true })),
-            subtotal: inc.subtotal || 0,
-            discountAmount: 0,
-            taxAmount: inc.taxAmount || 0,
-            serviceAmount: inc.serviceAmount || 0,
-            total: inc.total || 0,
-            payments: [],
-            notes: [
-              inc.notes,
-              `Order Online (${inc.paymentChoice})`,
-            ]
-              .filter(Boolean)
-              .join(' · '),
-            isOnlineOrder: true,
-            onlineOrderId: inc.id,
-            onlineOrderSource:
-              ingestFeatures.tablesEnabled && (inc.source === 'qr_table' || matchedTable)
-                ? 'qr_table'
-                : 'web',
-            onlinePaymentChoice: inc.paymentChoice,
-          };
-
-          if (matchedTable && matchedTable.status === 'available') {
+        for (const ord of toAdd) {
+          if (ord.tableId) {
             nextTables = nextTables.map((t) =>
-              t.id === matchedTable.id
+              t.id === ord.tableId && t.status === 'available'
                 ? { ...t, status: 'occupied' as const, activeOrderId: ord.id }
                 : t
             );
           }
-
-          addedOrders.push(ord);
-          createdOrders.push(ord);
-
-          const updatedTracking: IncomingOnlineOrderPayload = {
-            ...inc,
-            status: 'diterima',
-            posOrderNumber: ord.orderNumber,
-            posQueueNumber: ord.queueNumber,
-            posStatus: 'open',
-          };
-          saveLocalOrderTracking(updatedTracking);
-          const statusPatch = {
-            status: 'diterima' as const,
-            posOrderNumber: ord.orderNumber,
-            posQueueNumber: ord.queueNumber,
-            posStatus: 'open' as const,
-          };
-          void updateOnlineOrderStatusApi(slug, ownerKey, inc.id, statusPatch);
-          if (firebaseUser?.uid) {
-            void updateOnlineOrderStatusInFirestore(slug, inc.id, {
-              ...statusPatch,
-              ackedByPos: true,
-            });
-          }
         }
 
-        if (!addedOrders.length) return prev;
         return {
           ...prev,
-          orders: [...addedOrders, ...prev.orders],
+          orders: [...toAdd, ...prev.orders],
           tables: nextTables,
           settings: {
             ...prev.settings,
-            orderNumberNext: seqNext,
+            orderNumberNext: Math.max(prev.settings.orderNumberNext || 1, seqNext),
             ...(prev.settings.autoQueueNumber
               ? { queueLastDate: qLastDate, queueCounter: qCounter }
               : {}),
@@ -8224,17 +8224,53 @@ export const POSProvider: React.FC<{
         };
       });
 
+      // Jalankan notifikasi, bunyi lonceng, log, dan konfirmasi cloud di luar setState
+      for (const { inc, ord } of trackingUpdates) {
+        const updatedTracking: IncomingOnlineOrderPayload = {
+          ...inc,
+          status: 'diterima',
+          posOrderNumber: ord.orderNumber,
+          posQueueNumber: ord.queueNumber,
+          posStatus: 'open',
+        };
+        saveLocalOrderTracking(updatedTracking);
+        const statusPatch = {
+          status: 'diterima' as const,
+          posOrderNumber: ord.orderNumber,
+          posQueueNumber: ord.queueNumber,
+          posStatus: 'open' as const,
+        };
+        void updateOnlineOrderStatusApi(slug, ownerKey, inc.id, statusPatch);
+        if (firebaseUser?.uid) {
+          void updateOnlineOrderStatusInFirestore(slug, inc.id, {
+            ...statusPatch,
+            ackedByPos: true,
+          });
+        }
+        notify(
+          `Order Online masuk: ${ord.orderNumber} (${ord.tableName || ord.customerName})`,
+          'info'
+        );
+        appendLog(
+          'Order Online Masuk',
+          `${ord.orderNumber} dari ${ord.customerName}${ord.tableName ? ` (${ord.tableName})` : ''} · ${ord.onlinePaymentChoice || 'Bayar di Kasir'}`,
+          'order'
+        );
+      }
+
       if (createdOrders.length > 0) {
-        for (const o of createdOrders) {
-          notify(
-            `Order Online masuk: ${o.orderNumber} (${o.tableName || o.customerName})`,
-            'info'
-          );
-          appendLog(
-            'Order Online Masuk',
-            `${o.orderNumber} dari ${o.customerName}${o.tableName ? ` (${o.tableName})` : ''} · ${o.onlinePaymentChoice || 'Bayar di Kasir'}`,
-            'order'
-          );
+        const latest = createdOrders[createdOrders.length - 1];
+        setOnlineOrderAlert(latest);
+        playOnlineOrderChime();
+        try {
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification('Order Online Masuk!', {
+              body: `${latest.orderNumber} · ${latest.customerName} · ${latest.items.length} item`,
+              tag: latest.onlineOrderId || latest.id,
+            });
+          }
+        } catch {
+          // Abaikan jika Notification API tidak tersedia
         }
         const freshIds = fresh.map((o) => o.id);
         void ackOnlineOrdersApi(slug, ownerKey, freshIds);
@@ -8475,6 +8511,8 @@ export const POSProvider: React.FC<{
         printerAlert,
         triggerPrinterAlert,
         dismissPrinterAlert,
+        onlineOrderAlert,
+        dismissOnlineOrderAlert,
         registerOwnerAccount,
         loginWithCredentials,
         resetUserPassword,

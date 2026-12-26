@@ -5,17 +5,20 @@ import {
   ArrowLeft,
   ArrowRightLeft,
   Award,
+  Bell,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   CreditCard,
   Gift,
+  Globe,
   Lock,
   Minus,
   Percent,
   Plus,
   Printer,
+  ReceiptText,
   RefreshCw,
   Save,
   ShoppingBag,
@@ -93,6 +96,7 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [billView, setBillView] = useState<'bill' | 'more' | 'points'>('bill');
+  const [showOpenOrdersModal, setShowOpenOrdersModal] = useState(false);
   const [showTableModal, setShowTableModal] = useState(false);
   const [tableAreaFilter, setTableAreaFilter] = useState<string>('Semua');
   const [movingFromTableId, setMovingFromTableId] = useState<string | null>(null);
@@ -129,7 +133,16 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
   const hideOrderTotal = Boolean(currentUser?.permissions?.hideOrderTotal);
 
   const totalQty = draft.items.reduce((s, it) => s + it.qty, 0);
-  const openOrdersCount = state.orders.filter((o) => o.status === 'open').length;
+  const openOrders = state.orders
+    .filter((o) => o.status === 'open')
+    .sort((a, b) => {
+      if (Boolean(a.isOnlineOrder) !== Boolean(b.isOnlineOrder)) {
+        return a.isOnlineOrder ? -1 : 1;
+      }
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+  const openOrdersCount = openOrders.length;
+  const openOnlineOrdersCount = openOrders.filter((o) => o.isOnlineOrder).length;
   const activeEmployees = state.employees.filter((e) => e.active);
   const hasCommissionFeature =
     activeEmployees.length > 0 &&
@@ -361,10 +374,23 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
       >
         <button
           type="button"
-          onClick={() => setBillView('bill')}
+          onClick={() => {
+            if (billView !== 'bill') {
+              setBillView('bill');
+            } else if (openOrdersCount > 0) {
+              setShowOpenOrdersModal(true);
+            } else {
+              setBillView('bill');
+            }
+          }}
+          title={
+            openOrdersCount > 0
+              ? `Lihat ${openOrdersCount} pesanan aktif`
+              : 'Pesanan aktif'
+          }
           className={`relative flex items-center justify-center gap-1.5 py-3 px-2 text-xs font-extrabold tracking-wide uppercase transition border-b-4 ${
             billView === 'bill' && !showTableModal
-              ? 'bg-[#1d5bd6] text-white border-b-white'
+              ? 'bg-[#1d5bd6] hover:bg-[#1749b0] text-white border-b-white'
               : 'bg-[#1d5bd6] hover:bg-[#1749b0] text-white/95 border-b-transparent'
           }`}
         >
@@ -375,18 +401,25 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
               tabIndex={0}
               onClick={(e) => {
                 e.stopPropagation();
-                setActiveNav('order');
+                setShowOpenOrdersModal(true);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.stopPropagation();
                   e.preventDefault();
-                  setActiveNav('order');
+                  setShowOpenOrdersModal(true);
                 }
               }}
-              title="Lihat Daftar Order Tersimpan"
-              className="inline-flex items-center justify-center rounded-full bg-white/20 hover:bg-white/30 px-1.5 py-0.5 text-[10px] font-bold font-mono-num text-white leading-none"
+              title="Lihat Daftar Pesanan Aktif"
+              className={`inline-flex items-center justify-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold font-mono-num leading-none transition ${
+                openOnlineOrdersCount > 0
+                  ? 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                  : 'bg-white/25 hover:bg-white/35 text-white'
+              }`}
             >
+              {openOnlineOrdersCount > 0 && (
+                <span className="w-1.5 h-1.5 rounded-full bg-red-600 animate-ping" />
+              )}
               {openOrdersCount}
             </span>
           )}
@@ -2568,6 +2601,146 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
           setMobileOpen(false);
         }}
       />
+
+      {/* Quick Active Orders / Incoming Online Orders Modal */}
+      {showOpenOrdersModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-3 sm:p-5 backdrop-blur-xs"
+          onClick={() => setShowOpenOrdersModal(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white/95 border border-white/90 ring-1 ring-blue-200/60 shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-gradient-to-r from-[#1a56d4] to-[#113ea3] text-white px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                  {openOnlineOrdersCount > 0 ? (
+                    <Bell className="w-4 h-4 text-amber-300 animate-pulse" />
+                  ) : (
+                    <ReceiptText className="w-4 h-4 text-white" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold truncate">
+                    Pesanan Aktif ({openOrdersCount})
+                  </h3>
+                  <p className="text-[11px] text-blue-100 truncate">
+                    {openOnlineOrdersCount > 0
+                      ? `${openOnlineOrdersCount} order online menunggu diproses`
+                      : 'Pilih pesanan untuk dimuat ke layar kasir'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOpenOrdersModal(false)}
+                className="w-8 h-8 rounded-lg bg-white/15 hover:bg-white/25 flex items-center justify-center text-white shrink-0"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto pos-scroll p-3.5 space-y-2.5">
+              {openOrders.length === 0 ? (
+                <div className="py-10 text-center space-y-2">
+                  <ReceiptText className="w-9 h-9 text-blue-200 mx-auto" />
+                  <p className="text-sm font-bold text-slate-700">
+                    Belum ada pesanan aktif
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Pesanan tersimpan dan Order Online masuk akan muncul di sini.
+                  </p>
+                </div>
+              ) : (
+                openOrders.map((ord) => {
+                  const isCurrentEditing = draft.editingOrderId === ord.id;
+                  const itemCount = ord.items.reduce((s, it) => s + it.qty, 0);
+                  return (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => {
+                        loadOrderToDraft(ord.id);
+                        setShowOpenOrdersModal(false);
+                        setBillView('bill');
+                        setMobileOpen(true);
+                      }}
+                      className={`w-full text-left rounded-xl border p-3.5 transition space-y-2 ${
+                        ord.isOnlineOrder
+                          ? 'border-[#1d5bd6]/50 bg-blue-50/70 hover:bg-blue-50 hover:border-[#1d5bd6]'
+                          : isCurrentEditing
+                          ? 'border-[#1d5bd6] bg-blue-50/40'
+                          : 'border-slate-200 bg-white hover:border-[#1d5bd6]/60 hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-extrabold font-mono-num text-slate-900">
+                              #{ord.orderNumber}
+                            </span>
+                            {ord.isOnlineOrder && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-[#1d5bd6] text-white px-1.5 py-0.5 text-[10px] font-bold">
+                                <Globe className="w-2.5 h-2.5" />
+                                Order Online
+                              </span>
+                            )}
+                            {isCurrentEditing && (
+                              <span className="rounded-md bg-slate-800 text-white px-1.5 py-0.5 text-[10px] font-bold">
+                                Sedang Dibuka
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-bold text-slate-800 mt-1 truncate">
+                            {ord.customerName || 'Pelanggan'}
+                            {tablesEnabled && ord.tableName ? ` · ${ord.tableName}` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {ord.orderType} · {itemCount} item
+                            {ord.onlinePaymentChoice ? ` · ${ord.onlinePaymentChoice}` : ''}
+                          </p>
+                        </div>
+                        {!hideOrderTotal && (
+                          <div className="text-right shrink-0">
+                            <p className="text-xs sm:text-sm font-extrabold font-mono-num text-[#1d5bd6]">
+                              {formatRupiah(ord.total)}
+                            </p>
+                            <p className="text-[10px] font-semibold text-[#1d5bd6] mt-0.5">
+                              Muat ke Bill →
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="border-t border-blue-200/60 bg-slate-50/80 px-4 py-3 flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOpenOrdersModal(false);
+                  setActiveNav('order');
+                }}
+                className="rounded-xl border border-blue-200/80 bg-white hover:bg-blue-50 text-[#1d5bd6] px-3.5 py-2 text-xs font-bold transition min-h-[38px]"
+              >
+                Buka Halaman Order
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowOpenOrdersModal(false)}
+                className="rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 text-xs font-bold transition min-h-[38px]"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };
