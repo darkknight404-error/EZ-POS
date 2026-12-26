@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   CheckSquare,
@@ -11,6 +11,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
+import { getBusinessFeatures } from '../utils/businessMode';
 import {
   buildDisplayOnlineOrderUrl,
   buildLiveOnlineOrderUrl,
@@ -29,15 +30,12 @@ interface PrintableCardSpec {
 
 export const TableQrPrintPanel: React.FC = () => {
   const { state, notify } = usePOS();
+  const { isPercetakan, tablesEnabled } = getBusinessFeatures(state.settings);
   const slug = getEffectiveOutletSlug(state.settings);
   const customDomain = state.settings.onlineOrderCustomDomain || '';
   const [useLiveHostForQr, setUseLiveHostForQr] = useState<boolean>(
     state.settings.onlineOrderQrUseLiveHost !== false
   );
-  const [selectedIds, setSelectedIds] = useState<string[]>(() => [
-    '__general__',
-    ...state.tables.map((t) => t.id),
-  ]);
 
   const cards = useMemo<PrintableCardSpec[]>(() => {
     const buildQrTarget = (tableName?: string) =>
@@ -45,15 +43,25 @@ export const TableQrPrintPanel: React.FC = () => {
         ? buildLiveOnlineOrderUrl(slug, tableName)
         : buildDisplayOnlineOrderUrl(slug, tableName, customDomain);
 
-    const list: PrintableCardSpec[] = [
-      {
-        id: '__general__',
-        title: 'ORDER ONLINE UMUM',
-        subtitle: 'Takeaway / Kasir / Media Sosial',
-        qrValue: buildQrTarget(),
-        displayUrl: buildDisplayOnlineOrderUrl(slug, undefined, customDomain),
-        isGeneral: true,
-      },
+    const generalCard: PrintableCardSpec = {
+      id: '__general__',
+      title: isPercetakan ? 'ORDER CETAK ONLINE' : 'ORDER ONLINE UMUM',
+      subtitle: isPercetakan
+        ? 'Order Cetak / Kasir / Media Sosial'
+        : tablesEnabled
+        ? 'Takeaway / Kasir / Media Sosial'
+        : 'Kasir / Etalase / Media Sosial',
+      qrValue: buildQrTarget(),
+      displayUrl: buildDisplayOnlineOrderUrl(slug, undefined, customDomain),
+      isGeneral: true,
+    };
+
+    if (!tablesEnabled) {
+      return [generalCard];
+    }
+
+    return [
+      generalCard,
       ...state.tables.map((tbl) => ({
         id: tbl.id,
         title: tbl.name,
@@ -62,8 +70,17 @@ export const TableQrPrintPanel: React.FC = () => {
         displayUrl: buildDisplayOnlineOrderUrl(slug, tbl.name, customDomain),
       })),
     ];
-    return list;
-  }, [state.tables, slug, customDomain, useLiveHostForQr]);
+  }, [state.tables, slug, customDomain, useLiveHostForQr, tablesEnabled, isPercetakan]);
+
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => cards.map((c) => c.id));
+
+  useEffect(() => {
+    const validIds = new Set(cards.map((c) => c.id));
+    setSelectedIds((prev) => {
+      const filtered = prev.filter((id) => validIds.has(id));
+      return filtered.length > 0 ? filtered : cards.map((c) => c.id);
+    });
+  }, [cards]);
 
   const activeCards = useMemo(() => {
     const set = new Set(selectedIds);
@@ -164,10 +181,20 @@ export const TableQrPrintPanel: React.FC = () => {
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <QrCode className="w-5 h-5 text-[#1d5bd6]" />
-              <span>Cetak Barcode / QR Code Order Meja</span>
+              <span>
+                {tablesEnabled
+                  ? 'Cetak Barcode / QR Code Order Meja'
+                  : isPercetakan
+                  ? 'Cetak QR Code Order Cetak Online'
+                  : 'Cetak QR Code Order Online'}
+              </span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Setiap QR meja langsung mengisi nomor meja otomatis saat di-scan kamera HP pelanggan.
+              {tablesEnabled
+                ? 'Setiap QR meja langsung mengisi nomor meja otomatis saat di-scan kamera HP pelanggan.'
+                : isPercetakan
+                ? 'Tempel QR ini di meja kasir, etalase workshop, atau bagikan ke media sosial agar pelanggan bisa langsung pesan cetak.'
+                : 'Tempel QR ini di meja kasir atau bagikan ke media sosial agar pelanggan bisa langsung pesan online.'}
             </p>
           </div>
 
@@ -263,7 +290,7 @@ export const TableQrPrintPanel: React.FC = () => {
                     ) : (
                       <Utensils className="w-3 h-3" />
                     )}
-                    {card.isGeneral ? 'Umum' : 'Meja'}
+                    {card.isGeneral ? (tablesEnabled ? 'Umum' : 'Order Online') : 'Meja'}
                   </span>
                 </div>
 

@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
+import { getBusinessFeatures } from '../utils/businessMode';
 import {
   buildDisplayOnlineOrderUrl,
   buildLiveOnlineOrderUrl,
@@ -29,6 +30,12 @@ import { TableQrPrintPanel } from './TableQrPrintModal';
 export const BackOfficeOnlineOrderTab: React.FC = () => {
   const { state, updateSettings, buildPublicStorefrontSnapshot, firebaseUser, notify } = usePOS();
   const s = state.settings;
+  const features = getBusinessFeatures(s);
+  const defaultBannerText = features.isPercetakan
+    ? 'PILIH LAYANAN CETAK'
+    : features.isFnb
+    ? 'PILIH MENU FAVORITMU'
+    : 'PILIH PRODUK & LAYANAN';
 
   const sanitizeDomainSetting = (val?: string) => {
     const trimmed = (val || '').trim();
@@ -45,7 +52,7 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
   );
   const [openHours, setOpenHours] = useState<string>(s.onlineOrderOpenHours || '08:00 - 22:00');
   const [bannerText, setBannerText] = useState<string>(
-    s.onlineOrderBannerText || 'PILIH MENU FAVORITMU'
+    s.onlineOrderBannerText || defaultBannerText
   );
   const [requirePhone, setRequirePhone] = useState<boolean>(Boolean(s.onlineOrderRequirePhone));
   const [allowQris, setAllowQris] = useState<boolean>(s.onlineOrderAllowQris !== false);
@@ -73,11 +80,11 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
     setSlugInput(getEffectiveOutletSlug(s));
     setCustomDomain(sanitizeDomainSetting(s.onlineOrderCustomDomain));
     setOpenHours(s.onlineOrderOpenHours || '08:00 - 22:00');
-    setBannerText(s.onlineOrderBannerText || 'PILIH MENU FAVORITMU');
+    setBannerText(s.onlineOrderBannerText || defaultBannerText);
     setRequirePhone(Boolean(s.onlineOrderRequirePhone));
     setAllowQris(s.onlineOrderAllowQris !== false);
     setAllowPayAtCashier(s.onlineOrderAllowPayAtCashier !== false);
-  }, [s]);
+  }, [s, defaultBannerText]);
 
   const ownerKey = getOrCreateOnlineOwnerKey(s.onlineOrderOwnerKey);
   const cleanSlug = slugifyOutletName(slugInput || s.outletName);
@@ -478,7 +485,7 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
               type="text"
               value={bannerText}
               onChange={(e) => setBannerText(e.target.value)}
-              placeholder="PILIH MENU FAVORITMU"
+              placeholder={defaultBannerText}
               className="w-full rounded-xl border border-blue-200/75 bg-white px-3.5 py-2.5 text-sm min-h-[42px]"
             />
           </div>

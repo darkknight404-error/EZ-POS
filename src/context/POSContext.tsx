@@ -8041,7 +8041,13 @@ export const POSProvider: React.FC<{
       bankInfo: s.bankInfo || '',
       googleReviewUrl: s.googleReviewUrl || '',
       openHours: s.onlineOrderOpenHours || '08:00 - 22:00',
-      bannerText: s.onlineOrderBannerText || 'PILIH MENU FAVORITMU',
+      bannerText:
+        s.onlineOrderBannerText ||
+        (features.isPercetakan
+          ? 'PILIH LAYANAN CETAK'
+          : features.isFnb
+          ? 'PILIH MENU FAVORITMU'
+          : 'PILIH PRODUK & LAYANAN'),
       requirePhone: Boolean(s.onlineOrderRequirePhone),
       allowQris: s.onlineOrderAllowQris !== false,
       allowPayAtCashier: s.onlineOrderAllowPayAtCashier !== false,
@@ -8049,12 +8055,14 @@ export const POSProvider: React.FC<{
         ? normalizeBaseDomain(s.onlineOrderCustomDomain)
         : getDefaultOnlineOrderDomain(),
       products: stateRef.current.products.filter((p) => p.available && p.showInPOS !== false),
-      tables: stateRef.current.tables.map((t) => ({
-        id: t.id,
-        name: t.name,
-        area: t.area,
-        capacity: t.capacity,
-      })),
+      tables: features.tablesEnabled
+        ? stateRef.current.tables.map((t) => ({
+            id: t.id,
+            name: t.name,
+            area: t.area,
+            capacity: t.capacity,
+          }))
+        : [],
       priceCategories: stateRef.current.settings.priceCategories || [],
     };
   }, []);
@@ -8113,8 +8121,9 @@ export const POSProvider: React.FC<{
             nextQueue = qCounter;
           }
 
+          const ingestFeatures = getBusinessFeatures(prev.settings);
           const matchedTable =
-            inc.tableId || inc.tableName
+            ingestFeatures.tablesEnabled && (inc.tableId || inc.tableName)
               ? nextTables.find(
                   (t) =>
                     (inc.tableId && t.id === inc.tableId) ||
@@ -8129,9 +8138,15 @@ export const POSProvider: React.FC<{
             createdAt: inc.createdAt || nowIso,
             updatedAt: nowIso,
             status: 'open',
-            orderType: inc.orderType || (matchedTable ? 'Dine In' : 'Take Away'),
-            tableId: matchedTable?.id,
-            tableName: matchedTable?.name || inc.tableName,
+            orderType:
+              inc.orderType ||
+              (ingestFeatures.tablesEnabled && matchedTable
+                ? 'Dine In'
+                : ingestFeatures.profile.defaultOrderType),
+            tableId: ingestFeatures.tablesEnabled ? matchedTable?.id : undefined,
+            tableName: ingestFeatures.tablesEnabled
+              ? matchedTable?.name || inc.tableName
+              : undefined,
             customerName: inc.customerName || 'Pelanggan Online',
             customerPhone: inc.customerPhone,
             guestCount: 1,
@@ -8153,7 +8168,10 @@ export const POSProvider: React.FC<{
               .join(' · '),
             isOnlineOrder: true,
             onlineOrderId: inc.id,
-            onlineOrderSource: inc.source || (matchedTable ? 'qr_table' : 'web'),
+            onlineOrderSource:
+              ingestFeatures.tablesEnabled && (inc.source === 'qr_table' || matchedTable)
+                ? 'qr_table'
+                : 'web',
             onlinePaymentChoice: inc.paymentChoice,
           };
 

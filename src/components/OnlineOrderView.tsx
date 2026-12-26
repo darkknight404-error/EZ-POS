@@ -19,6 +19,7 @@ import {
   ShoppingBag,
   Store,
   Trash2,
+  Truck,
   User,
   Utensils,
   Wallet,
@@ -117,7 +118,11 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
     previewStorefront || null
   );
 
-  const [step, setStep] = useState<StorefrontStep>(initialMeja ? 'catalog' : 'landing');
+  const [step, setStep] = useState<StorefrontStep>(
+    initialMeja && (!previewStorefront || (normalizeBusinessType(previewStorefront.businessType) === 'fnb' && previewStorefront.tablesEnabled))
+      ? 'catalog'
+      : 'landing'
+  );
   const [selectedOrderType, setSelectedOrderType] = useState<OrderType>(
     initialMeja ? 'Dine In' : 'Take Away'
   );
@@ -156,6 +161,11 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
   const [submitError, setSubmitError] = useState('');
   const [submittedOrder, setSubmittedOrder] = useState<IncomingOnlineOrderPayload | null>(null);
 
+  const biz = normalizeBusinessType(storefront?.businessType);
+  const isFnb = biz === 'fnb';
+  const isPercetakan = biz === 'percetakan';
+  const isFnbWithTables = isFnb && Boolean(storefront?.tablesEnabled);
+
   const loadStorefront = useCallback(async () => {
     if (previewStorefront) {
       setStorefront(previewStorefront);
@@ -184,9 +194,10 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
   // Resolve initial order type & table once storefront loads
   useEffect(() => {
     if (!storefront) return;
-    const biz = normalizeBusinessType(storefront.businessType);
-    const options = getOrderTypeOptions(biz, storefront.tablesEnabled);
-    if (initialMeja) {
+    const loadedBiz = normalizeBusinessType(storefront.businessType);
+    const loadedFnbWithTables = loadedBiz === 'fnb' && Boolean(storefront.tablesEnabled);
+    const options = getOrderTypeOptions(loadedBiz, loadedFnbWithTables);
+    if (loadedFnbWithTables && initialMeja) {
       const matched = storefront.tables.find(
         (t) =>
           t.id.toLowerCase() === initialMeja.toLowerCase() ||
@@ -194,14 +205,20 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
       );
       setSelectedTableId(matched?.id || '');
       setSelectedTableName(matched?.name || initialMeja);
-      if (storefront.tablesEnabled) {
-        setSelectedOrderType('Dine In');
-      } else if (options.length > 0) {
-        setSelectedOrderType(options[0].value);
+      setSelectedOrderType('Dine In');
+    } else {
+      setSelectedTableId('');
+      setSelectedTableName('');
+      if (loadedBiz !== 'fnb' && initialMeja) {
+        setStep('landing');
       }
-    } else if (options.length > 0) {
-      const takeaway = options.find((o) => o.value === 'Take Away') || options[0];
-      setSelectedOrderType(takeaway.value);
+      if (options.length > 0) {
+        const preferred =
+          loadedBiz === 'fnb'
+            ? options.find((o) => o.value === 'Take Away') || options[0]
+            : options[0];
+        setSelectedOrderType(preferred.value);
+      }
     }
     if (!storefront.allowPayAtCashier && storefront.allowQris) {
       setPaymentChoice('QRIS');
@@ -434,7 +451,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
     setSubmitError('');
 
     const displayTable =
-      storefront.tablesEnabled && selectedOrderType === 'Dine In' ? selectedTableName : undefined;
+      isFnbWithTables && selectedOrderType === 'Dine In' ? selectedTableName : undefined;
     const matchedTable = displayTable
       ? storefront.tables.find((t) => t.id === selectedTableId || t.name === displayTable)
       : undefined;
@@ -446,8 +463,8 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
       slug: storefront.slug,
       createdAt: new Date().toISOString(),
       orderType: selectedOrderType,
-      tableId: matchedTable?.id || selectedTableId || undefined,
-      tableName: matchedTable?.name || displayTable || undefined,
+      tableId: isFnbWithTables ? matchedTable?.id || selectedTableId || undefined : undefined,
+      tableName: isFnbWithTables ? matchedTable?.name || displayTable || undefined : undefined,
       customerName:
         customerName.trim() ||
         (displayTable ? `Meja ${displayTable}` : 'Pelanggan Online'),
@@ -459,7 +476,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
       taxAmount: financials.taxAmount,
       total: financials.total,
       paymentChoice,
-      source: initialMeja || displayTable ? 'qr_table' : 'web',
+      source: isFnbWithTables && (initialMeja || displayTable) ? 'qr_table' : 'web',
       status: 'menunggu_konfirmasi',
     };
 
@@ -480,9 +497,8 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
   const methodCards = useMemo(() => {
     if (!storefront) return [];
-    const biz = normalizeBusinessType(storefront.businessType);
-    if (biz === 'fnb') {
-      if (storefront.tablesEnabled) {
+    if (isFnb) {
+      if (isFnbWithTables) {
         return [
           {
             value: 'Dine In' as OrderType,
@@ -513,7 +529,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
         },
       ];
     }
-    if (biz === 'percetakan') {
+    if (isPercetakan) {
       return [
         {
           value: 'Cetak' as OrderType,
@@ -522,10 +538,22 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
           icon: Layers,
         },
         {
+          value: 'Urgent / Kilat' as OrderType,
+          title: 'Express / Kilat',
+          subtitle: 'Prioritas produksi lebih cepat',
+          icon: Clock,
+        },
+        {
           value: 'Ambil Sendiri' as OrderType,
           title: 'Ambil di Toko',
           subtitle: 'Ambil hasil cetak langsung di workshop',
           icon: ShoppingBag,
+        },
+        {
+          value: 'Kirim' as OrderType,
+          title: 'Kirim / Kurir',
+          subtitle: 'Antar hasil cetak ke alamat tujuan',
+          icon: Truck,
         },
       ];
     }
@@ -559,7 +587,34 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
         icon: ShoppingBag,
       },
     ];
-  }, [storefront, selectedTableName]);
+  }, [storefront, biz, isFnb, isPercetakan, isFnbWithTables, selectedTableName]);
+
+  const modalAreaEstimate = useMemo(() => {
+    if (!configProduct || !isPercetakan || configProduct.printPricingMode !== 'area') {
+      return null;
+    }
+    const len = Math.max(0.01, Number(optPrintLength) || 0);
+    const wid = Math.max(0.01, Number(optPrintWidth) || 0);
+    const minArea = Math.max(0, Number(configProduct.printMinAreaM2) || 0);
+    const { rawAreaM2, billedAreaM2, minApplied } = calculatePrintAreaM2(
+      len,
+      wid,
+      optPrintUnit,
+      minArea
+    );
+    const pricePerM2 = Math.max(0, (configProduct.price || 0) + (optVariant?.priceDelta || 0));
+    const modSum = optModifiers.reduce((s, m) => s + (m.price || 0) * (m.qty || 1), 0);
+    const unitEstimate = Math.round(billedAreaM2 * pricePerM2) + modSum;
+    return {
+      rawAreaM2,
+      billedAreaM2,
+      minApplied,
+      minArea,
+      pricePerM2,
+      unitEstimate,
+      totalEstimate: unitEstimate * Math.max(1, optQty),
+    };
+  }, [configProduct, isPercetakan, optPrintLength, optPrintWidth, optPrintUnit, optVariant, optModifiers, optQty]);
 
   if (loading) {
     return (
@@ -674,7 +729,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   </p>
                   <p className="text-[11px] text-slate-500 truncate">
                     {selectedOrderType}
-                    {storefront.tablesEnabled && selectedOrderType === 'Dine In' && selectedTableName
+                    {isFnbWithTables && selectedOrderType === 'Dine In' && selectedTableName
                       ? ` · ${selectedTableName}`
                       : ''}
                   </p>
@@ -785,7 +840,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
               </div>
             </div>
 
-            {selectedTableName && storefront.tablesEnabled && (
+            {isFnbWithTables && selectedTableName && (
               <div className="rounded-2xl bg-blue-50 border border-blue-200 px-4 py-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold text-[#1d5bd6]">
                   <QrCode className="w-4 h-4 shrink-0" />
@@ -808,10 +863,18 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
             <div className="text-center space-y-6 pt-2">
               <div className="space-y-1.5">
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-                  Mau Order Apa nih?
+                  {isPercetakan
+                    ? 'Mau Cetak Apa nih?'
+                    : biz === 'jasa'
+                    ? 'Pilih Layanan'
+                    : isFnb
+                    ? 'Mau Order Apa nih?'
+                    : 'Mau Belanja Apa nih?'}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
-                  Pilih salah satu metode pemesanan di bawah ini untuk memulai transaksi kamu.
+                  {isPercetakan
+                    ? 'Pilih jenis layanan cetak di bawah ini untuk memulai pesanan.'
+                    : 'Pilih salah satu metode pemesanan di bawah ini untuk memulai transaksi kamu.'}
                 </p>
               </div>
 
@@ -843,7 +906,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
               </div>
 
               <div className="space-y-2.5 pt-2">
-                <p className="text-xs font-bold text-slate-700">Layanan Lainnya</p>
+                <p className="text-xs font-bold text-slate-700">
+                  {isPercetakan ? 'Katalog Cetak' : 'Layanan Lainnya'}
+                </p>
                 <button
                   type="button"
                   onClick={() => setStep('catalog')}
@@ -852,7 +917,10 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   <span className="w-6 h-6 rounded-full bg-[#1d5bd6] text-white flex items-center justify-center">
                     <ReceiptText className="w-3.5 h-3.5" />
                   </span>
-                  <span>Lihat Semua Produk ({storefront.products.filter((p) => p.available && p.showInPOS !== false).length})</span>
+                  <span>
+                    {isPercetakan ? 'Lihat Semua Layanan Cetak' : 'Lihat Semua Produk'} (
+                    {storefront.products.filter((p) => p.available && p.showInPOS !== false).length})
+                  </span>
                 </button>
               </div>
             </div>
@@ -874,7 +942,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   {storefront.bannerText}
                 </p>
               </div>
-              {storefront.tablesEnabled && selectedOrderType === 'Dine In' && (
+              {isFnbWithTables && selectedOrderType === 'Dine In' && (
                 <div className="shrink-0">
                   <select
                     value={selectedTableName}
@@ -1382,7 +1450,11 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                               )
                             )
                           }
-                          placeholder="Catatan Produk (Optional)"
+                          placeholder={
+                            isPercetakan
+                              ? 'Catatan file / ukuran / finishing (opsional)'
+                              : 'Catatan Produk (Optional)'
+                          }
                           className="w-full rounded-xl border border-slate-200 bg-slate-50/70 focus:bg-white px-3.5 py-2 text-xs focus:border-slate-400 focus:outline-none"
                         />
                       </div>
@@ -1398,7 +1470,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 Ringkasan Pesanan
               </h3>
 
-              {storefront.tablesEnabled && selectedOrderType === 'Dine In' && (
+              {isFnbWithTables && selectedOrderType === 'Dine In' && (
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 mb-1">
                     Pilih / Konfirmasi Meja
@@ -1556,7 +1628,11 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                     type="text"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder={selectedTableName ? `Meja ${selectedTableName}` : 'Nama Anda'}
+                    placeholder={
+                      isFnbWithTables && selectedTableName
+                        ? `Meja ${selectedTableName}`
+                        : 'Nama Anda'
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3.5 py-2.5 text-xs focus:border-slate-400 focus:outline-none"
                   />
                 </div>
@@ -1580,7 +1656,11 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                     type="text"
                     value={orderNotes}
                     onChange={(e) => setOrderNotes(e.target.value)}
-                    placeholder="Catatan tambahan untuk kasir..."
+                    placeholder={
+                      isPercetakan
+                        ? 'Contoh: Ukuran file, deadline ambil, link desain...'
+                        : 'Catatan tambahan untuk kasir...'
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white px-3.5 py-2.5 text-xs focus:border-slate-400 focus:outline-none"
                   />
                 </div>
@@ -1698,10 +1778,14 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
               )}
 
               <div className="flex items-center justify-between">
-                <span className="text-slate-500">Tipe &amp; Meja</span>
+                <span className="text-slate-500">
+                  {isFnbWithTables ? 'Tipe & Meja' : 'Tipe Order'}
+                </span>
                 <span className="font-bold text-slate-900">
                   {submittedOrder.orderType}
-                  {submittedOrder.tableName ? ` · ${submittedOrder.tableName}` : ''}
+                  {isFnbWithTables && submittedOrder.tableName
+                    ? ` · ${submittedOrder.tableName}`
+                    : ''}
                 </span>
               </div>
 
@@ -1712,12 +1796,19 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
               <div className="border-t border-slate-200 pt-2.5 space-y-1.5">
                 {submittedOrder.items.map((it) => (
-                  <div key={it.lineId} className="flex items-center justify-between text-xs">
-                    <span className="text-slate-700">
-                      {it.qty}x {it.name}
-                      {it.variantName ? ` (${it.variantName})` : ''}
-                    </span>
-                    <span className="font-mono-num font-semibold text-slate-900">
+                  <div key={it.lineId} className="flex items-start justify-between gap-2 text-xs">
+                    <div className="text-slate-700 min-w-0">
+                      <p>
+                        {it.qty}x {it.name}
+                        {it.variantName ? ` (${it.variantName})` : ''}
+                      </p>
+                      {it.printAreaM2 ? (
+                        <p className="text-[11px] text-[#1d5bd6] font-mono-num">
+                          {it.printLength}×{it.printWidth} {it.printUnit} ({it.printAreaM2} m²)
+                        </p>
+                      ) : null}
+                    </div>
+                    <span className="font-mono-num font-semibold text-slate-900 shrink-0">
                       {formatRupiah(it.unitPrice * it.qty)}
                     </span>
                   </div>
@@ -1814,6 +1905,33 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                         </select>
                       </div>
                     </div>
+                    {modalAreaEstimate && (
+                      <div className="rounded-xl bg-white border border-blue-200/80 px-3 py-2.5 text-xs space-y-1">
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Estimasi Luas</span>
+                          <span className="font-mono-num font-bold text-slate-900">
+                            {modalAreaEstimate.billedAreaM2} m²
+                            {modalAreaEstimate.minApplied
+                              ? ` (min. ${modalAreaEstimate.minArea} m²)`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Harga / m²</span>
+                          <span className="font-mono-num font-semibold text-slate-800">
+                            {formatRupiah(modalAreaEstimate.pricePerM2)}
+                          </span>
+                        </div>
+                        <div className="border-t border-blue-100 pt-1.5 flex items-center justify-between">
+                          <span className="font-bold text-[#1549b8]">
+                            Estimasi Subtotal ({optQty}x)
+                          </span>
+                          <span className="font-mono-num font-extrabold text-[#1d5bd6]">
+                            {formatRupiah(modalAreaEstimate.totalEstimate)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1854,7 +1972,15 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
               {configProduct.modifiers && configProduct.modifiers.length > 0 && (
                 <div className="space-y-2">
-                  <p className="text-xs font-extrabold text-slate-800">Tambahan / Topping</p>
+                  <p className="text-xs font-extrabold text-slate-800">
+                    {isPercetakan
+                      ? 'Finishing / Tambahan'
+                      : biz === 'jasa'
+                      ? 'Layanan Tambahan'
+                      : isFnb
+                      ? 'Tambahan / Topping'
+                      : 'Tambahan / Opsional'}
+                  </p>
                   <div className="space-y-1.5">
                     {configProduct.modifiers.map((m) => {
                       const checked = optModifiers.some((om) => om.id === m.id);
@@ -1901,7 +2027,15 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   type="text"
                   value={optNote}
                   onChange={(e) => setOptNote(e.target.value)}
-                  placeholder="Contoh: Sedikit es / finishing mata ayam"
+                  placeholder={
+                    isPercetakan
+                      ? 'Contoh: Finishing mata ayam, laminasi doff, potong pas'
+                      : biz === 'jasa'
+                      ? 'Contoh: Wangi khusus / instruksi pengerjaan'
+                      : isFnb
+                      ? 'Contoh: Sedikit es / tidak pedas'
+                      : 'Contoh: Warna / ukuran / catatan untuk kasir'
+                  }
                   className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs focus:border-slate-400 focus:outline-none"
                 />
               </div>
