@@ -19,13 +19,14 @@ import {
   getEffectiveOutletSlug,
   getOrCreateOnlineOwnerKey,
   LEGACY_ONLINE_ORDER_DOMAIN,
+  publishStorefrontToFirestore,
   slugifyOutletName,
 } from '../utils/onlineOrder';
 import { OnlineOrderView } from './OnlineOrderView';
 import { TableQrPrintPanel } from './TableQrPrintModal';
 
 export const BackOfficeOnlineOrderTab: React.FC = () => {
-  const { state, updateSettings, buildPublicStorefrontSnapshot, notify } = usePOS();
+  const { state, updateSettings, buildPublicStorefrontSnapshot, firebaseUser, notify } = usePOS();
   const s = state.settings;
 
   const sanitizeDomainSetting = (val?: string) => {
@@ -81,7 +82,7 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
     const targetSlug = slugifyOutletName(candidate ?? slugInput);
     setSlugInput(targetSlug);
     setSlugCheckState({ checking: true, available: null, message: 'Memeriksa ketersediaan link...' });
-    const res = await checkSlugAvailabilityApi(targetSlug, ownerKey);
+    const res = await checkSlugAvailabilityApi(targetSlug, ownerKey, firebaseUser?.uid);
     setSlugCheckState({
       checking: false,
       available: res.available,
@@ -92,7 +93,7 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const check = await checkSlugAvailabilityApi(cleanSlug, ownerKey);
+    const check = await checkSlugAvailabilityApi(cleanSlug, ownerKey, firebaseUser?.uid);
     if (!check.available) {
       setSlugCheckState({
         checking: false,
@@ -104,7 +105,7 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
       return;
     }
 
-    updateSettings({
+    const nextSettings = {
       onlineOrderEnabled: enabled,
       outletSlug: cleanSlug,
       onlineOrderOwnerKey: ownerKey,
@@ -114,11 +115,40 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
       onlineOrderRequirePhone: requirePhone,
       onlineOrderAllowQris: allowQris || !allowPayAtCashier,
       onlineOrderAllowPayAtCashier: allowPayAtCashier,
-    });
+    };
+    updateSettings(nextSettings);
+
+    if (firebaseUser?.uid) {
+      const snapshot = {
+        ...buildPublicStorefrontSnapshot(),
+        slug: cleanSlug,
+        enabled,
+        openHours: nextSettings.onlineOrderOpenHours,
+        bannerText: nextSettings.onlineOrderBannerText,
+        requirePhone,
+        allowQris: nextSettings.onlineOrderAllowQris,
+        allowPayAtCashier,
+        customDomain: nextSettings.onlineOrderCustomDomain || activeHostOrigin,
+      };
+      const pubRes = await publishStorefrontToFirestore(firebaseUser.uid, snapshot);
+      if (pubRes.conflict) {
+        setSlugCheckState({
+          checking: false,
+          available: false,
+          suggestion: pubRes.suggestion,
+          message: pubRes.message || 'Link sudah dipakai toko lain.',
+        });
+        notify(pubRes.message || 'Link sudah dipakai toko lain.', 'error');
+        return;
+      }
+    }
+
     setSlugCheckState({
       checking: false,
       available: true,
-      message: `Link /order-online/${cleanSlug} aktif & terkunci untuk outlet ini.`,
+      message: firebaseUser?.uid
+        ? `Link /order-online/${cleanSlug} aktif & tersinkron online untuk HP pelanggan.`
+        : `Link /order-online/${cleanSlug} tersimpan lokal. Login Google agar bisa dibuka dari HP pelanggan.`,
     });
   };
 

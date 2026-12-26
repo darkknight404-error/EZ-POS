@@ -2238,6 +2238,30 @@ export const SettingsView: React.FC = () => {
                             className="w-4 h-4 accent-[#1d5bd6] shrink-0"
                           />
                         </label>
+
+                        <label className="flex items-center justify-between gap-2 rounded-lg bg-white/70 border border-white/85 ring-1 ring-blue-200/40 px-3 py-2 text-xs cursor-pointer">
+                          <span className="font-semibold text-slate-700">
+                            Tampilkan Link Back Office
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={
+                              u.role === 'owner'
+                                ? u.permissions.canViewBackOfficeLink !== false
+                                : Boolean(u.permissions.canViewBackOfficeLink)
+                            }
+                            onChange={(e) =>
+                              upsertUser({
+                                ...u,
+                                permissions: {
+                                  ...u.permissions,
+                                  canViewBackOfficeLink: e.target.checked,
+                                },
+                              })
+                            }
+                            className="w-4 h-4 accent-[#1d5bd6] shrink-0"
+                          />
+                        </label>
                       </div>
                     );
                   })}
@@ -2989,92 +3013,106 @@ export const SettingsView: React.FC = () => {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-                <div className="space-y-2 text-xs text-slate-600">
-                  {firebaseUser ? (
-                    <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 space-y-1">
-                      <p className="font-bold text-emerald-900 truncate">
-                        Akun Google: {firebaseUser.email}
-                      </p>
-                      <p className="text-[11px] text-emerald-700">
-                        {cloudLastSyncedAt
-                          ? `Sinkron terakhir: ${new Date(cloudLastSyncedAt).toLocaleString('id-ID')}`
-                          : 'Menunggu sinkronisasi pertama...'}
-                      </p>
-                    </div>
-                  ) : (
-                    <p className="leading-relaxed">
-                      Hubungkan perangkat kasir ini ke <strong>Akun Google</strong> agar Owner dapat
-                      memantau penjualan dari jauh lewat halaman Back Office terpisah.
-                    </p>
-                  )}
+              {(() => {
+                const canSeeBackOfficeLink =
+                  currentUser?.role === 'owner'
+                    ? currentUser?.permissions?.canViewBackOfficeLink !== false
+                    : Boolean(currentUser?.permissions?.canViewBackOfficeLink);
+                return (
+                  <div
+                    className={`grid grid-cols-1 gap-4 items-center ${
+                      canSeeBackOfficeLink ? 'md:grid-cols-2' : ''
+                    }`}
+                  >
+                    <div className="space-y-2 text-xs text-slate-600">
+                      {firebaseUser ? (
+                        <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 p-3 space-y-1">
+                          <p className="font-bold text-emerald-900 truncate">
+                            Akun Google: {firebaseUser.email}
+                          </p>
+                          <p className="text-[11px] text-emerald-700">
+                            {cloudLastSyncedAt
+                              ? `Sinkron terakhir: ${new Date(cloudLastSyncedAt).toLocaleString('id-ID')}`
+                              : 'Menunggu sinkronisasi pertama...'}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="leading-relaxed">
+                          Hubungkan perangkat kasir ini ke <strong>Akun Google</strong> agar Owner dapat
+                          memantau penjualan dari jauh lewat halaman Back Office terpisah.
+                        </p>
+                      )}
 
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {!firebaseUser ? (
-                      <button
-                        type="button"
-                        onClick={() => void signInCloudGoogle()}
-                        className="inline-flex items-center gap-2 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white px-4 py-2.5 text-xs font-bold shadow-xs transition min-h-[40px]"
-                      >
-                        <LogIn className="w-4 h-4" />
-                        <span>Masuk dengan Akun Google</span>
-                      </button>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => void syncNowToCloud()}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white px-3.5 py-2 text-xs font-bold transition min-h-[38px]"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Sinkronkan Sekarang</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void signOutCloudGoogle()}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3.5 py-2 text-xs font-bold transition min-h-[38px]"
-                        >
-                          <LogOut className="w-3.5 h-3.5" />
-                          <span>Lepas Akun</span>
-                        </button>
-                      </>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {!firebaseUser ? (
+                          <button
+                            type="button"
+                            onClick={() => void signInCloudGoogle()}
+                            className="inline-flex items-center gap-2 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white px-4 py-2.5 text-xs font-bold shadow-xs transition min-h-[40px]"
+                          >
+                            <LogIn className="w-4 h-4" />
+                            <span>Masuk dengan Akun Google</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void syncNowToCloud()}
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white px-3.5 py-2 text-xs font-bold transition min-h-[38px]"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>Sinkronkan Sekarang</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void signOutCloudGoogle()}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 px-3.5 py-2 text-xs font-bold transition min-h-[38px]"
+                            >
+                              <LogOut className="w-3.5 h-3.5" />
+                              <span>Lepas Akun</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {canSeeBackOfficeLink && (
+                      <div className="rounded-xl bg-slate-50 border border-blue-200/60 p-3.5 space-y-2">
+                        <p className="text-[11px] font-bold text-slate-700">
+                          Link Khusus Back Office (Untuk Owner)
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={
+                              typeof window !== 'undefined'
+                                ? `${window.location.origin}/backoffice`
+                                : '/backoffice'
+                            }
+                            className="flex-1 min-w-0 rounded-lg border border-blue-200/70 bg-white px-2.5 py-2 text-[11px] font-mono-num text-slate-700"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const url = `${window.location.origin}/backoffice`;
+                              navigator.clipboard?.writeText(url).catch(() => {});
+                              notify('Link Back Office disalin.', 'success');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-blue-50 border border-blue-200 px-2.5 py-2 text-[11px] font-bold text-[#1d5bd6] shrink-0"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Salin</span>
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-slate-500">
+                          Back Office sudah dipisahkan dari layar kasir agar lebih aman. Buka link di atas dan login dengan Akun Google yang sama.
+                        </p>
+                      </div>
                     )}
                   </div>
-                </div>
-
-                <div className="rounded-xl bg-slate-50 border border-blue-200/60 p-3.5 space-y-2">
-                  <p className="text-[11px] font-bold text-slate-700">
-                    Link Khusus Back Office (Untuk Owner)
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={
-                        typeof window !== 'undefined'
-                          ? `${window.location.origin}/backoffice`
-                          : '/backoffice'
-                      }
-                      className="flex-1 min-w-0 rounded-lg border border-blue-200/70 bg-white px-2.5 py-2 text-[11px] font-mono-num text-slate-700"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const url = `${window.location.origin}/backoffice`;
-                        navigator.clipboard?.writeText(url).catch(() => {});
-                        notify('Link Back Office disalin.', 'success');
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-blue-50 border border-blue-200 px-2.5 py-2 text-[11px] font-bold text-[#1d5bd6] shrink-0"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Salin</span>
-                    </button>
-                  </div>
-                  <p className="text-[10px] text-slate-500">
-                    Back Office sudah dipisahkan dari layar kasir agar lebih aman. Buka link di atas dan login dengan Akun Google yang sama.
-                  </p>
-                </div>
-              </div>
+                );
+              })()}
             </div>
 
             {/* Google Sheets Integration Card */}

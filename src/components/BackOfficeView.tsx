@@ -984,6 +984,7 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
           ...u.permissions,
           canGiveDiscount: u.permissions?.canGiveDiscount ?? true,
           hideOrderTotal: u.permissions?.hideOrderTotal ?? false,
+          canViewBackOfficeLink: u.permissions?.canViewBackOfficeLink ?? u.role === 'owner',
           attendanceOnly: u.permissions?.attendanceOnly ?? u.role === 'absensi',
         },
       });
@@ -1006,6 +1007,7 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
           canManageExpenses: true,
           canGiveDiscount: true,
           hideOrderTotal: false,
+          canViewBackOfficeLink: false,
           attendanceOnly: false,
         },
       });
@@ -2873,6 +2875,16 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
                       <p>Beri Diskon: {u.permissions.canGiveDiscount !== false ? 'Ya' : 'Tidak'}</p>
                       <p>Laporan Penjualan: {u.permissions.canViewReports !== false ? 'Tampil' : 'Disembunyikan'}</p>
                       <p>Total di Pesanan: {u.permissions.hideOrderTotal ? 'Disembunyikan' : 'Tampil'}</p>
+                      <p>
+                        Link Back Office di Pengaturan:{' '}
+                        {(
+                          u.role === 'owner'
+                            ? u.permissions.canViewBackOfficeLink !== false
+                            : Boolean(u.permissions.canViewBackOfficeLink)
+                        )
+                          ? 'Tampil'
+                          : 'Disembunyikan'}
+                      </p>
                     </div>
                   )}
                 </div>
@@ -4263,6 +4275,7 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
                                       canManageExpenses: true,
                                       canGiveDiscount: true,
                                       hideOrderTotal: false,
+                                      canViewBackOfficeLink: true,
                                       attendanceOnly: false,
                                     }
                                   : role === 'absensi'
@@ -4275,6 +4288,7 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
                                       canManageExpenses: false,
                                       canGiveDiscount: false,
                                       hideOrderTotal: false,
+                                      canViewBackOfficeLink: false,
                                       attendanceOnly: true,
                                     }
                                   : {
@@ -4356,6 +4370,7 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
                     {(
                       [
                         ['canAccessBackOffice', 'Akses Menu Back Office'],
+                        ['canViewBackOfficeLink', 'Tampilkan Link Back Office di Pengaturan'],
                         ['canEditSavedOrderWithoutOtp', 'Akses Edit / Kurangi Item Bill Tersimpan'],
                         ['canVoidWithoutOtp', 'Akses Hapus / Batalkan Order'],
                         ['canGiveDiscount', 'Dapat Memberikan Diskon'],

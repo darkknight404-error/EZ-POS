@@ -9,6 +9,7 @@ export interface UserPermissions {
   canManageExpenses: boolean;
   canGiveDiscount?: boolean;
   hideOrderTotal?: boolean;
+  canViewBackOfficeLink?: boolean;
   attendanceOnly?: boolean;
 }
 

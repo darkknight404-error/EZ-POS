@@ -152,6 +152,7 @@ import {
 import { buildLabelStickerBytes } from '../utils/labelPrinter';
 import {
   ackOnlineOrdersApi,
+  ackOnlineOrdersInFirestore,
   consumeLocalPendingOnlineOrders,
   fetchPendingOnlineOrdersApi,
   getDefaultOnlineOrderDomain,
@@ -163,9 +164,11 @@ import {
   ONLINE_ORDER_CHANNEL_NAME,
   PublicStorefrontPayload,
   publishStorefrontApi,
+  publishStorefrontToFirestore,
   saveLocalOrderTracking,
   slugifyOutletName,
   updateOnlineOrderStatusApi,
+  updateOnlineOrderStatusInFirestore,
 } from '../utils/onlineOrder';
 
 const STORAGE_KEY = 'ezpos_state_v3';
@@ -467,6 +470,7 @@ function loadPersistedStateFromStorage(
             canManageExpenses: p.canManageExpenses ?? true,
             canGiveDiscount: p.canGiveDiscount ?? true,
             hideOrderTotal: p.hideOrderTotal ?? false,
+            canViewBackOfficeLink: p.canViewBackOfficeLink ?? u.role === 'owner',
             attendanceOnly: p.attendanceOnly ?? u.role === 'absensi',
           },
         };
@@ -1659,6 +1663,7 @@ export const POSProvider: React.FC<{
           canManageExpenses: true,
           canGiveDiscount: true,
           hideOrderTotal: false,
+          canViewBackOfficeLink: true,
         },
       };
 
@@ -6789,6 +6794,7 @@ export const POSProvider: React.FC<{
             canManageExpenses: p.canManageExpenses ?? true,
             canGiveDiscount: p.canGiveDiscount ?? true,
             hideOrderTotal: p.hideOrderTotal ?? false,
+            canViewBackOfficeLink: p.canViewBackOfficeLink ?? u.role === 'owner',
             attendanceOnly: p.attendanceOnly ?? u.role === 'absensi',
           },
         };
@@ -7994,6 +8000,7 @@ export const POSProvider: React.FC<{
             canManageExpenses: true,
             canGiveDiscount: true,
             hideOrderTotal: false,
+            canViewBackOfficeLink: true,
             attendanceOnly: false,
           },
         };
@@ -8066,11 +8073,11 @@ export const POSProvider: React.FC<{
         (inc) => inc && inc.id && !existingOnlineIds.has(inc.id)
       );
       if (!fresh.length) {
-        void ackOnlineOrdersApi(
-          slug,
-          ownerKey,
-          incomingList.map((o) => o.id)
-        );
+        const dupIds = incomingList.map((o) => o.id);
+        void ackOnlineOrdersApi(slug, ownerKey, dupIds);
+        if (firebaseUser?.uid) {
+          void ackOnlineOrdersInFirestore(slug, dupIds);
+        }
         return;
       }
 
@@ -8169,12 +8176,19 @@ export const POSProvider: React.FC<{
             posStatus: 'open',
           };
           saveLocalOrderTracking(updatedTracking);
-          void updateOnlineOrderStatusApi(slug, ownerKey, inc.id, {
-            status: 'diterima',
+          const statusPatch = {
+            status: 'diterima' as const,
             posOrderNumber: ord.orderNumber,
             posQueueNumber: ord.queueNumber,
-            posStatus: 'open',
-          });
+            posStatus: 'open' as const,
+          };
+          void updateOnlineOrderStatusApi(slug, ownerKey, inc.id, statusPatch);
+          if (firebaseUser?.uid) {
+            void updateOnlineOrderStatusInFirestore(slug, inc.id, {
+              ...statusPatch,
+              ackedByPos: true,
+            });
+          }
         }
 
         if (!addedOrders.length) return prev;
@@ -8204,33 +8218,55 @@ export const POSProvider: React.FC<{
             'order'
           );
         }
-        void ackOnlineOrdersApi(
-          slug,
-          ownerKey,
-          fresh.map((o) => o.id)
-        );
+        const freshIds = fresh.map((o) => o.id);
+        void ackOnlineOrdersApi(slug, ownerKey, freshIds);
+        if (firebaseUser?.uid) {
+          void ackOnlineOrdersInFirestore(slug, freshIds);
+        }
       }
     },
-    [appendLog, notify]
+    [appendLog, notify, firebaseUser?.uid]
   );
 
-  // Debounced publish public storefront snapshot
+  // Debounced publish public storefront snapshot (local cache + Express + Firestore)
+  const lastPublishedStorefrontFpRef = useRef<string>('');
   useEffect(() => {
     if (clientServerConfig.mode === 'client') return;
     const timer = window.setTimeout(() => {
       const snapshot = buildPublicStorefrontSnapshot();
       void publishStorefrontApi(snapshot);
-    }, 450);
+
+      if (firebaseUser?.uid) {
+        const { updatedAt: _u, ownerKey: _k, ...comparable } = snapshot;
+        const fp = fastFingerprint({ uid: firebaseUser.uid, ...comparable });
+        if (lastPublishedStorefrontFpRef.current !== fp) {
+          lastPublishedStorefrontFpRef.current = fp;
+          void publishStorefrontToFirestore(firebaseUser.uid, snapshot).then((res) => {
+            if (res.conflict) {
+              lastPublishedStorefrontFpRef.current = '';
+              notify(
+                res.message || `Link /order-online/${snapshot.slug} sudah dipakai toko lain.`,
+                'error'
+              );
+            } else if (!res.ok) {
+              lastPublishedStorefrontFpRef.current = '';
+            }
+          });
+        }
+      }
+    }, 650);
     return () => window.clearTimeout(timer);
   }, [
     clientServerConfig.mode,
+    firebaseUser?.uid,
     buildPublicStorefrontSnapshot,
+    notify,
     state.products,
     state.tables,
     state.settings,
   ]);
 
-  // Listen & poll for incoming online orders (WebSocket + HTTP poll + BroadcastChannel)
+  // Listen & poll for incoming online orders (Firestore real-time + WebSocket + HTTP poll + BroadcastChannel)
   useEffect(() => {
     if (clientServerConfig.mode === 'client') return;
     const slug = getEffectiveOutletSlug(state.settings);
@@ -8290,6 +8326,43 @@ export const POSProvider: React.FC<{
       // ignore ws failure, poll covers it
     }
 
+    let unsubFirestoreOrders: (() => void) | null = null;
+    if (firebaseUser?.uid) {
+      try {
+        const ordersQuery = query(
+          collection(db, 'storefronts', slug, 'orders'),
+          where('ownerId', '==', firebaseUser.uid),
+          where('ackedByPos', '==', false),
+          limit(50)
+        );
+        unsubFirestoreOrders = onSnapshot(
+          ordersQuery,
+          (snap) => {
+            if (disposed || snap.empty) return;
+            const list: IncomingOnlineOrderPayload[] = [];
+            snap.forEach((d) => {
+              const raw = d.data();
+              const payload = raw?.data as IncomingOnlineOrderPayload | undefined;
+              if (payload && typeof payload === 'object' && payload.id) {
+                list.push({
+                  ...payload,
+                  status: (raw?.status as IncomingOnlineOrderPayload['status']) || payload.status,
+                });
+              }
+            });
+            if (list.length > 0) {
+              ingestIncomingOnlineOrders(list);
+            }
+          },
+          (err) => {
+            console.warn('Firestore storefront orders listener warning:', err);
+          }
+        );
+      } catch (err) {
+        console.warn('Unable to attach storefront orders listener:', err);
+      }
+    }
+
     const poll = async () => {
       flushLocal();
       const serverPending = await fetchPendingOnlineOrdersApi(slug, ownerKey);
@@ -8300,12 +8373,13 @@ export const POSProvider: React.FC<{
     void poll();
     const timer = window.setInterval(() => {
       void poll();
-    }, 4500);
+    }, 6000);
 
     return () => {
       disposed = true;
       window.clearInterval(timer);
       window.removeEventListener('storage', onStorage);
+      if (unsubFirestoreOrders) unsubFirestoreOrders();
       if (ch) ch.close();
       if (ws) {
         try {
@@ -8318,13 +8392,14 @@ export const POSProvider: React.FC<{
   }, [
     clientServerConfig.mode,
     clientServerConfig.serverUrl,
+    firebaseUser?.uid,
     state.settings.outletSlug,
     state.settings.outletName,
     state.settings.onlineOrderOwnerKey,
     ingestIncomingOnlineOrders,
   ]);
 
-  // Sync POS status changes for online orders back to storefront server
+  // Sync POS status changes for online orders back to storefront server & Firestore
   const lastOnlineStatusSigRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
     if (clientServerConfig.mode === 'client') return;
@@ -8344,15 +8419,19 @@ export const POSProvider: React.FC<{
           ? 'dibatalkan'
           : 'diterima';
 
-      void updateOnlineOrderStatusApi(slug, ownerKey, o.onlineOrderId, {
+      const patch = {
         status: trackedStatus,
         posOrderNumber: o.orderNumber,
         posQueueNumber: o.queueNumber,
         posStatus: o.status,
         spkStatus: o.spkStatus,
-      });
+      };
+      void updateOnlineOrderStatusApi(slug, ownerKey, o.onlineOrderId, patch);
+      if (firebaseUser?.uid) {
+        void updateOnlineOrderStatusInFirestore(slug, o.onlineOrderId, patch);
+      }
     }
-  }, [clientServerConfig.mode, state.orders, state.settings]);
+  }, [clientServerConfig.mode, firebaseUser?.uid, state.orders, state.settings]);
 
   return (
     <POSContext.Provider

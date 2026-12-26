@@ -453,5 +453,180 @@ service cloud.firestore {
           && hasParentOutlet(ownerId);
       }
     }
+
+    // === Order Online Public Storefronts ===
+    function isValidSlug(slug) {
+      return slug is string
+        && slug.size() >= 1
+        && slug.size() <= 64
+        && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isValidStorefront(data, slug) {
+      return data.slug is string
+        && data.slug == slug
+        && isValidSlug(data.slug)
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.enabled is bool
+        && data.updatedAtIso is string
+        && data.updatedAtIso.size() >= 1
+        && data.updatedAtIso.size() <= 64
+        && data.payload is map
+        && data.payload.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStorefrontOrder(data, slug, orderId) {
+      return data.orderId is string
+        && data.orderId == orderId
+        && isValidId(data.orderId)
+        && data.slug is string
+        && data.slug == slug
+        && isValidSlug(data.slug)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.status is string
+        && data.status in ['menunggu_konfirmasi', 'diterima', 'selesai', 'dibatalkan']
+        && data.ackedByPos is bool
+        && (data.total is int || data.total is float)
+        && data.total >= 0
+        && data.paymentChoice is string
+        && data.paymentChoice in ['QRIS', 'Bayar di Kasir']
+        && data.source is string
+        && data.source in ['web', 'qr_table']
+        && data.data is map
+        && data.data.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasActiveStorefront(slug) {
+      return exists(/databases/$(database)/documents/storefronts/$(slug))
+        && get(/databases/$(database)/documents/storefronts/$(slug)).data.enabled == true;
+    }
+
+    function ownsStorefront(slug) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/storefronts/$(slug))
+        && get(/databases/$(database)/documents/storefronts/$(slug)).data.ownerId == request.auth.uid;
+    }
+
+    match /storefronts/{slug} {
+      // Pelanggan dapat membuka link toko spesifik berdasarkan slug; list dilarang agar katalog tidak di-scrape.
+      allow get: if isValidSlug(slug);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn()
+        && isValidSlug(slug)
+        && incoming().keys().hasAll([
+          'slug',
+          'ownerId',
+          'enabled',
+          'updatedAtIso',
+          'payload',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'slug',
+          'ownerId',
+          'enabled',
+          'updatedAtIso',
+          'payload',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidStorefront(incoming(), slug)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidSlug(slug)
+        && isValidStorefront(incoming(), slug)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'enabled',
+          'updatedAtIso',
+          'payload',
+          'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && isValidSlug(slug)
+        && existing().ownerId == request.auth.uid;
+
+      match /orders/{orderId} {
+        // Pelanggan melacak pesanan miliknya menggunakan ID acak spesifik; list hanya untuk pemilik toko.
+        allow get: if isValidSlug(slug) && isValidId(orderId);
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidSlug(slug)
+          && isValidId(orderId)
+          && incoming().keys().hasAll([
+            'orderId',
+            'slug',
+            'ownerId',
+            'status',
+            'ackedByPos',
+            'total',
+            'paymentChoice',
+            'source',
+            'data',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'orderId',
+            'slug',
+            'ownerId',
+            'status',
+            'ackedByPos',
+            'total',
+            'paymentChoice',
+            'source',
+            'data',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidStorefrontOrder(incoming(), slug, orderId)
+          && incoming().status == 'menunggu_konfirmasi'
+          && incoming().ackedByPos == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasActiveStorefront(slug)
+          && incoming().ownerId == get(/databases/$(database)/documents/storefronts/$(slug)).data.ownerId;
+
+        allow update: if isSignedIn()
+          && isValidSlug(slug)
+          && isValidId(orderId)
+          && isValidStorefrontOrder(incoming(), slug, orderId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().orderId == existing().orderId
+          && incoming().slug == existing().slug
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'ackedByPos',
+            'data',
+            'updatedAt'
+          ])
+          && ownsStorefront(slug);
+
+        allow delete: if isSignedIn()
+          && isValidSlug(slug)
+          && isValidId(orderId)
+          && existing().ownerId == request.auth.uid
+          && ownsStorefront(slug);
+      }
+    }
   }
 }

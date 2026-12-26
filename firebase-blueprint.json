@@ -277,6 +277,121 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PublicStorefront": {
+      "title": "PublicStorefront",
+      "description": "Snapshot publik storefront Order Online per slug agar dapat diakses pelanggan dari HP/perangkat lain (termasuk di Vercel).",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "payload": {
+          "type": "object",
+          "description": "Data publik katalog, meja, QRIS, jam buka, dan konfigurasi storefront (tanpa ownerKey)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "slug",
+        "ownerId",
+        "enabled",
+        "updatedAtIso",
+        "payload",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StorefrontOrder": {
+      "title": "StorefrontOrder",
+      "description": "Pesanan pelanggan dari halaman Order Online yang masuk ke kasir secara real-time melalui Firestore.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["menunggu_konfirmasi", "diterima", "selesai", "dibatalkan"]
+        },
+        "ackedByPos": {
+          "type": "boolean"
+        },
+        "total": {
+          "type": "number"
+        },
+        "paymentChoice": {
+          "type": "string",
+          "enum": ["QRIS", "Bayar di Kasir"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["web", "qr_table"]
+        },
+        "data": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderId",
+        "slug",
+        "ownerId",
+        "status",
+        "ackedByPos",
+        "total",
+        "paymentChoice",
+        "source",
+        "data",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -299,6 +414,14 @@
     "/outlets/{ownerId}/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/OutletExpense" },
       "description": "Pengeluaran operasional outlet (terbatas owner)."
+    },
+    "/storefronts/{slug}": {
+      "schema": { "$ref": "#/entities/PublicStorefront" },
+      "description": "Halaman toko Order Online publik (baca publik berdasarkan slug, tulis hanya owner)."
+    },
+    "/storefronts/{slug}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/StorefrontOrder" },
+      "description": "Pesanan Order Online pelanggan (buat & lacak ID spesifik publik, kelola & list hanya owner)."
     }
   }
 }

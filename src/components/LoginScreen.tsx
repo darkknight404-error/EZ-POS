@@ -325,6 +325,7 @@ export const LoginScreen: React.FC = () => {
         canManageExpenses: !isAttendanceOnly,
         canGiveDiscount: !isAttendanceOnly,
         hideOrderTotal: false,
+        canViewBackOfficeLink: isOwner,
         attendanceOnly: isAttendanceOnly,
       },
     };

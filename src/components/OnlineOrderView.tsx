@@ -34,6 +34,7 @@ import {
   PublicStorefrontPayload,
   slugifyOutletName,
   submitOnlineOrderApi,
+  subscribeOnlineOrderStatusFirestore,
 } from '../utils/onlineOrder';
 import { calculatePrintAreaM2 } from '../utils/printing';
 
@@ -209,15 +210,23 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
     }
   }, [storefront, initialMeja]);
 
-  // Poll live order status when on success screen
+  // Live order status tracking (Firestore real-time + fallback poll)
   useEffect(() => {
     if (step !== 'success' || !submittedOrder || !storefront) return;
+    const unsub = subscribeOnlineOrderStatusFirestore(
+      storefront.slug,
+      submittedOrder.id,
+      (fresh) => setSubmittedOrder(fresh)
+    );
     const timer = window.setInterval(async () => {
       const fresh = await fetchOnlineOrderStatusApi(storefront.slug, submittedOrder.id);
       if (fresh) setSubmittedOrder(fresh);
-    }, 4500);
-    return () => window.clearInterval(timer);
-  }, [step, submittedOrder, storefront]);
+    }, 8000);
+    return () => {
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [step, submittedOrder?.id, storefront?.slug]);
 
   const categories = useMemo(() => {
     if (!storefront) return [];
@@ -554,8 +563,8 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center p-6 text-center">
-        <div className="w-12 h-12 rounded-2xl bg-[#1d5bd6] text-white flex items-center justify-center animate-pulse mb-3">
+      <div className="min-h-screen bg-[#e9f1fc] flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-12 h-12 rounded-2xl bg-[#1d5bd6] text-white flex items-center justify-center animate-pulse mb-3 shadow-sm">
           <Store className="w-6 h-6" />
         </div>
         <p className="text-sm font-bold text-slate-800">Memuat Menu Toko...</p>
@@ -566,9 +575,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
   if (errorState || !storefront) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center p-5">
-        <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-sm p-6 text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto">
+      <div className="min-h-screen bg-[#e9f1fc] flex items-center justify-center p-5">
+        <div className="w-full max-w-md rounded-2xl bg-white border border-blue-200/70 shadow-sm p-6 text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#1d5bd6] flex items-center justify-center mx-auto">
             <Store className="w-6 h-6" />
           </div>
           <h1 className="text-lg font-extrabold text-slate-900">
@@ -611,12 +620,12 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
     : '';
 
   return (
-    <div className="min-h-screen bg-[#f6f7f9] text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-[#e9f1fc] text-slate-900 flex flex-col">
       {onClosePreview && (
-        <div className="bg-slate-900 text-white px-4 py-2 flex items-center justify-between gap-3 text-xs shrink-0">
+        <div className="bg-[#113ea3] text-white px-4 py-2 flex items-center justify-between gap-3 text-xs shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="font-bold text-lime-300">Mode Preview Storefront</span>
-            <span className="text-slate-300 truncate">/order-online/{storefront.slug}</span>
+            <span className="font-bold text-blue-200">Mode Preview Storefront</span>
+            <span className="text-blue-100/80 truncate">/order-online/{storefront.slug}</span>
           </div>
           <button
             type="button"
@@ -630,7 +639,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
       {/* TOP HEADER BAR (Catalog / Cart / Payment) */}
       {step !== 'landing' && (
-        <header className="sticky top-0 z-30 bg-white border-b border-slate-200/80 px-3 sm:px-6 py-2.5">
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-xs border-b border-blue-200/70 px-3 sm:px-6 py-2.5 shadow-2xs">
           <div className="max-w-7xl mx-auto flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -641,14 +650,14 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   else if (step === 'success') setStep('catalog');
                   else setStep('landing');
                 }}
-                className="w-9 h-9 rounded-xl border border-slate-200 hover:bg-slate-50 flex items-center justify-center shrink-0"
+                className="w-9 h-9 rounded-xl border border-blue-200/80 hover:bg-blue-50 flex items-center justify-center shrink-0 transition"
                 aria-label="Kembali"
               >
-                <ArrowLeft className="w-4 h-4 text-slate-700" />
+                <ArrowLeft className="w-4 h-4 text-[#1d5bd6]" />
               </button>
 
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center overflow-hidden shrink-0">
+                <div className="w-9 h-9 rounded-xl bg-[#1d5bd6] text-white flex items-center justify-center overflow-hidden shrink-0">
                   {storefront.outletLogo ? (
                     <img
                       src={storefront.outletLogo}
@@ -691,12 +700,12 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setStep('cart')}
-                    className="inline-flex items-center gap-2 rounded-xl bg-[#84cc16] hover:bg-[#65a30d] text-slate-950 font-extrabold px-3.5 py-2 text-xs shadow-xs transition"
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold px-3.5 py-2 text-xs shadow-xs transition"
                   >
                     <ShoppingBag className="w-4 h-4" />
                     <span className="font-mono-num">{totalCartItemsCount} Produk</span>
                     {cart.length > 0 && (
-                      <span className="hidden sm:inline font-mono-num border-l border-slate-900/20 pl-2">
+                      <span className="hidden sm:inline font-mono-num border-l border-white/25 pl-2">
                         {formatRupiah(
                           cart.reduce((s, it) => s + it.unitPrice * it.qty, 0)
                         )}
@@ -715,9 +724,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
         <main className="flex-1 flex flex-col">
           <div className="max-w-5xl w-full mx-auto px-4 pt-5 pb-12 space-y-8">
             {/* Store Info Card */}
-            <div className="rounded-2xl bg-white border border-slate-200/80 shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="rounded-2xl bg-white border border-blue-200/70 shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                <div className="w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center overflow-hidden shrink-0">
+                <div className="w-12 h-12 rounded-xl bg-[#1d5bd6] text-white flex items-center justify-center overflow-hidden shrink-0">
                   {storefront.outletLogo ? (
                     <img
                       src={storefront.outletLogo}
@@ -754,7 +763,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                         href={mapHref}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-bold text-[#4d7c0f] hover:underline"
+                        className="font-bold text-[#1d5bd6] hover:underline"
                       >
                         Buka Peta
                       </a>
@@ -763,13 +772,13 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 </div>
               </div>
 
-              <div className="inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 self-start sm:self-center shrink-0">
-                <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+              <div className="inline-flex items-center gap-2.5 rounded-xl border border-blue-200/80 bg-blue-50/70 px-3.5 py-2 self-start sm:self-center shrink-0">
+                <span className="w-7 h-7 rounded-lg bg-[#1d5bd6] text-white flex items-center justify-center">
                   <Clock className="w-4 h-4" />
                 </span>
                 <div className="text-xs">
-                  <p className="font-bold text-emerald-700 leading-tight">Buka</p>
-                  <p className="text-[11px] font-mono-num text-slate-500">
+                  <p className="font-bold text-[#1549b8] leading-tight">Buka</p>
+                  <p className="text-[11px] font-mono-num text-slate-600">
                     {storefront.openHours || '08:00 - 22:00'}
                   </p>
                 </div>
@@ -817,9 +826,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                         setSelectedOrderType(mc.value);
                         setStep('catalog');
                       }}
-                      className="rounded-2xl bg-white border border-slate-200 hover:border-[#84cc16] hover:shadow-md p-6 sm:p-8 flex flex-col items-center justify-center gap-3 transition group"
+                      className="rounded-2xl bg-white border border-blue-200/70 hover:border-[#1d5bd6] hover:shadow-md p-6 sm:p-8 flex flex-col items-center justify-center gap-3 transition group"
                     >
-                      <span className="w-12 h-12 rounded-2xl bg-[#a3e635] text-slate-900 flex items-center justify-center group-hover:scale-105 transition-transform">
+                      <span className="w-12 h-12 rounded-2xl bg-[#1d5bd6] text-white flex items-center justify-center group-hover:scale-105 transition-transform shadow-xs">
                         <Icon className="w-6 h-6" />
                       </span>
                       <div className="text-center">
@@ -838,9 +847,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setStep('catalog')}
-                  className="inline-flex items-center gap-2 rounded-full bg-white border border-slate-200 hover:border-slate-300 px-5 py-2.5 text-xs font-bold text-slate-800 shadow-2xs"
+                  className="inline-flex items-center gap-2 rounded-full bg-white border border-blue-200/80 hover:border-[#1d5bd6] px-5 py-2.5 text-xs font-bold text-slate-800 shadow-2xs transition"
                 >
-                  <span className="w-6 h-6 rounded-full bg-[#a3e635] text-slate-900 flex items-center justify-center">
+                  <span className="w-6 h-6 rounded-full bg-[#1d5bd6] text-white flex items-center justify-center">
                     <ReceiptText className="w-3.5 h-3.5" />
                   </span>
                   <span>Lihat Semua Produk ({storefront.products.filter((p) => p.available && p.showInPOS !== false).length})</span>
@@ -856,9 +865,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
         <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4 pb-24 sm:pb-8">
           {/* Store Promo Banner (if configured) */}
           {storefront.bannerText && (
-            <div className="rounded-2xl bg-gradient-to-r from-[#0f5132] via-[#146c43] to-[#198754] text-white px-5 py-4 flex items-center justify-between gap-4 shadow-xs">
+            <div className="rounded-2xl bg-gradient-to-r from-[#1a56d4] via-[#154cc2] to-[#113ea3] text-white px-5 py-4 flex items-center justify-between gap-4 shadow-sm">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-lime-200">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-blue-100">
                   {storefront.outletName}
                 </p>
                 <p className="text-sm sm:text-lg font-extrabold tracking-tight mt-0.5">
@@ -899,7 +908,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 <select
                   value={selectedCategory}
                   onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="w-full appearance-none rounded-xl bg-slate-900 text-white px-4 py-2.5 pr-9 text-xs font-bold min-h-[42px]"
+                  className="w-full appearance-none rounded-xl bg-[#1d5bd6] text-white px-4 py-2.5 pr-9 text-xs font-bold min-h-[42px]"
                 >
                   <option value="Semua Produk">
                     Semua Produk ({storefront.products.filter((p) => p.available && p.showInPOS !== false).length})
@@ -919,7 +928,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   const order: SortOption[] = ['az', 'za', 'price_asc', 'price_desc'];
                   setSortBy(order[(order.indexOf(sortBy) + 1) % order.length]);
                 }}
-                className="w-10 h-10 rounded-xl border border-slate-200 bg-white flex items-center justify-center text-slate-700 shrink-0"
+                className="w-10 h-10 rounded-xl border border-blue-200/80 bg-white flex items-center justify-center text-[#1d5bd6] shrink-0"
                 title="Ubah urutan"
                 aria-label="Ubah urutan"
               >
@@ -931,8 +940,8 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 onClick={() => setMobileSearchOpen((v) => !v)}
                 className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
                   mobileSearchOpen || search
-                    ? 'bg-slate-900 border-slate-900 text-white'
-                    : 'bg-white border-slate-200 text-slate-700'
+                    ? 'bg-[#1d5bd6] border-[#1d5bd6] text-white'
+                    : 'bg-white border-blue-200/80 text-[#1d5bd6]'
                 }`}
                 aria-label="Cari produk"
               >
@@ -1010,7 +1019,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                         name="storefront_sort"
                         checked={sortBy === opt.id}
                         onChange={() => setSortBy(opt.id)}
-                        className="w-4 h-4 accent-[#84cc16]"
+                        className="w-4 h-4 accent-[#1d5bd6]"
                       />
                       <span className={sortBy === opt.id ? 'font-bold text-slate-900' : ''}>
                         {opt.label}
@@ -1021,7 +1030,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
               </div>
 
               {/* Categories Card */}
-              <div className="rounded-2xl bg-white border border-slate-200/80 p-4 space-y-2.5 shadow-2xs">
+              <div className="rounded-2xl bg-white border border-blue-200/70 p-4 space-y-2.5 shadow-2xs">
                 <p className="text-xs font-extrabold text-slate-900">Kategori</p>
                 <div className="space-y-1.5 max-h-72 overflow-y-auto pos-scroll">
                   <label className="flex items-center justify-between gap-2 py-1 text-xs cursor-pointer text-slate-700">
@@ -1031,7 +1040,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                         name="storefront_cat"
                         checked={selectedCategory === 'Semua Produk'}
                         onChange={() => setSelectedCategory('Semua Produk')}
-                        className="w-4 h-4 accent-[#84cc16]"
+                        className="w-4 h-4 accent-[#1d5bd6]"
                       />
                       <span
                         className={
@@ -1053,7 +1062,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                           name="storefront_cat"
                           checked={selectedCategory === cat.name}
                           onChange={() => setSelectedCategory(cat.name)}
-                          className="w-4 h-4 accent-[#84cc16] shrink-0"
+                          className="w-4 h-4 accent-[#1d5bd6] shrink-0"
                         />
                         <span
                           className={`truncate ${
@@ -1135,7 +1144,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                           <button
                             type="button"
                             onClick={() => openProductConfig(p)}
-                            className="w-24 sm:hidden rounded-xl bg-[#a3e635] hover:bg-[#84cc16] text-slate-900 font-extrabold py-2 text-xs text-center transition"
+                            className="w-24 sm:hidden rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold py-2 text-xs text-center transition"
                           >
                             + Tambah{qtyInCart > 0 ? ` (${qtyInCart})` : ''}
                           </button>
@@ -1147,7 +1156,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                             <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 leading-snug line-clamp-2 uppercase">
                               {p.name}
                             </h3>
-                            <p className="text-xs sm:text-sm font-extrabold font-mono-num text-[#65a30d]">
+                            <p className="text-xs sm:text-sm font-extrabold font-mono-num text-[#1d5bd6]">
                               {priceInfo.label}
                             </p>
                             <p className="text-[11px] text-slate-500 flex items-center gap-1 truncate">
@@ -1159,7 +1168,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                           <button
                             type="button"
                             onClick={() => openProductConfig(p)}
-                            className="hidden sm:flex w-full items-center justify-center gap-1 rounded-xl bg-[#a3e635] hover:bg-[#84cc16] text-slate-950 font-extrabold py-2.5 text-xs transition"
+                            className="hidden sm:flex w-full items-center justify-center gap-1 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold py-2.5 text-xs transition"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             <span>Tambah{qtyInCart > 0 ? ` (${qtyInCart} di keranjang)` : ''}</span>
@@ -1175,11 +1184,11 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
           {/* Mobile Sticky Cart Footer */}
           {cart.length > 0 && (
-            <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 px-4 py-3 shadow-lg">
+            <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-blue-200/80 px-4 py-3 shadow-lg">
               <button
                 type="button"
                 onClick={() => setStep('cart')}
-                className="w-full rounded-xl bg-[#84cc16] hover:bg-[#65a30d] text-slate-950 font-extrabold py-3 px-4 flex items-center justify-between text-xs"
+                className="w-full rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold py-3 px-4 flex items-center justify-between text-xs shadow-sm"
               >
                 <span className="flex items-center gap-2">
                   <ShoppingBag className="w-4 h-4" />
@@ -1204,28 +1213,28 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 <ShoppingBag className="w-5 h-5 text-slate-800" />
                 <h2 className="text-lg font-extrabold text-slate-900">
                   Keranjang{' '}
-                  <span className="text-[#4c1d95] font-mono-num">
+                  <span className="text-[#1d5bd6] font-mono-num">
                     ({totalCartItemsCount} Produk)
                   </span>
                 </h2>
               </div>
 
               {cart.length === 0 ? (
-                <div className="rounded-2xl bg-white border border-slate-200 p-10 text-center space-y-3">
-                  <ShoppingBag className="w-10 h-10 text-slate-300 mx-auto" />
+                <div className="rounded-2xl bg-white border border-blue-200/70 p-10 text-center space-y-3">
+                  <ShoppingBag className="w-10 h-10 text-blue-200 mx-auto" />
                   <p className="text-sm font-bold text-slate-700">Keranjang masih kosong</p>
                   <button
                     type="button"
                     onClick={() => setStep('catalog')}
-                    className="rounded-xl bg-[#a3e635] hover:bg-[#84cc16] text-slate-950 font-extrabold px-5 py-2.5 text-xs"
+                    className="rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold px-5 py-2.5 text-xs"
                   >
                     Pilih Produk Sekarang
                   </button>
                 </div>
               ) : (
-                <div className="rounded-2xl bg-white border border-slate-200/90 divide-y divide-slate-100 overflow-hidden shadow-2xs">
-                  <div className="px-4 py-3 flex items-center justify-between gap-3 bg-slate-50/60">
-                    <label className="inline-flex items-center gap-2.5 text-xs font-bold text-[#4c1d95] cursor-pointer">
+                <div className="rounded-2xl bg-white border border-blue-200/70 divide-y divide-slate-100 overflow-hidden shadow-2xs">
+                  <div className="px-4 py-3 flex items-center justify-between gap-3 bg-blue-50/60">
+                    <label className="inline-flex items-center gap-2.5 text-xs font-bold text-[#1d5bd6] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={allSelected}
@@ -1233,7 +1242,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                           const checked = e.target.checked;
                           setCart((prev) => prev.map((c) => ({ ...c, selected: checked })));
                         }}
-                        className="w-4 h-4 accent-[#4c1d95] rounded"
+                        className="w-4 h-4 accent-[#1d5bd6] rounded"
                       />
                       <span>Pilih Semua</span>
                     </label>
@@ -1262,7 +1271,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                               )
                             )
                           }
-                          className="w-4 h-4 accent-[#4c1d95] rounded mt-1 shrink-0"
+                          className="w-4 h-4 accent-[#1d5bd6] rounded mt-1 shrink-0"
                         />
 
                         <div className="w-16 h-16 rounded-xl overflow-hidden bg-slate-100 shrink-0">
@@ -1320,12 +1329,12 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                       <div className="flex items-center justify-between gap-3 pl-7">
                         <div>
                           <p className="text-[10px] text-slate-400">Subtotal</p>
-                          <p className="text-xs sm:text-sm font-extrabold font-mono-num text-[#65a30d]">
+                          <p className="text-xs sm:text-sm font-extrabold font-mono-num text-[#1d5bd6]">
                             {formatRupiah(line.unitPrice * line.qty)}
                           </p>
                         </div>
 
-                        <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 p-1 bg-white">
+                        <div className="inline-flex items-center gap-2 rounded-xl border border-blue-200/80 p-1 bg-white">
                           <button
                             type="button"
                             onClick={() =>
@@ -1337,7 +1346,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                                   .filter((c) => c.qty > 0)
                               )
                             }
-                            className="w-7 h-7 rounded-lg bg-rose-500 hover:bg-rose-600 text-white flex items-center justify-center"
+                            className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center"
                             aria-label="Kurangi"
                           >
                             <Minus className="w-3.5 h-3.5" />
@@ -1354,7 +1363,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                                 )
                               )
                             }
-                            className="w-7 h-7 rounded-lg bg-[#a3e635] hover:bg-[#84cc16] text-slate-900 flex items-center justify-center"
+                            className="w-7 h-7 rounded-lg bg-[#1d5bd6] hover:bg-[#1749b0] text-white flex items-center justify-center"
                             aria-label="Tambah"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -1425,7 +1434,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 type="button"
                 disabled={activeCartLines.length === 0}
                 onClick={handleCheckoutFromCart}
-                className="w-full rounded-xl bg-[#a3e635] hover:bg-[#84cc16] disabled:opacity-50 text-slate-950 font-extrabold py-3.5 px-4 flex items-center justify-between text-xs sm:text-sm transition"
+                className="w-full rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] disabled:opacity-50 text-white font-extrabold py-3.5 px-4 flex items-center justify-between text-xs sm:text-sm transition shadow-sm"
               >
                 <span>Checkout</span>
                 <span className="font-mono-num">{formatRupiah(financials.subtotal)}</span>
@@ -1455,8 +1464,8 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   <div
                     className={`rounded-2xl border transition ${
                       paymentChoice === 'QRIS'
-                        ? 'border-[#65a30d] bg-lime-50/40 ring-1 ring-[#84cc16]/40'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        ? 'border-[#1d5bd6] bg-blue-50/60 ring-1 ring-[#1d5bd6]/30'
+                        : 'border-slate-200 bg-white hover:border-blue-200'
                     }`}
                   >
                     <button
@@ -1464,7 +1473,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                       onClick={() => setPaymentChoice('QRIS')}
                       className="w-full p-4 flex items-center gap-3.5 text-left"
                     >
-                      <span className="w-10 h-10 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
+                      <span className="w-10 h-10 rounded-xl bg-blue-50 text-[#1d5bd6] flex items-center justify-center shrink-0">
                         <QrCode className="w-5 h-5" />
                       </span>
                       <div className="flex-1 min-w-0">
@@ -1476,7 +1485,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                       <span
                         className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
                           paymentChoice === 'QRIS'
-                            ? 'border-[#65a30d] bg-[#65a30d] text-white'
+                            ? 'border-[#1d5bd6] bg-[#1d5bd6] text-white'
                             : 'border-slate-300'
                         }`}
                       >
@@ -1485,14 +1494,14 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                     </button>
 
                     {paymentChoice === 'QRIS' && storefront.qrisImage && (
-                      <div className="px-4 pb-4 pt-1 border-t border-slate-100 flex flex-col items-center text-center space-y-2">
+                      <div className="px-4 pb-4 pt-1 border-t border-blue-100 flex flex-col items-center text-center space-y-2">
                         <p className="text-[11px] font-bold text-slate-600 mt-2">
                           {storefront.qrisMerchantName || storefront.outletName}
                         </p>
                         <img
                           src={storefront.qrisImage}
                           alt="QRIS Merchant"
-                          className="w-44 h-44 object-contain rounded-xl bg-white p-2 border border-slate-200"
+                          className="w-44 h-44 object-contain rounded-xl bg-white p-2 border border-blue-200/70"
                         />
                         <p className="text-[11px] text-slate-500 max-w-xs">
                           Scan QRIS di atas sebesar{' '}
@@ -1512,11 +1521,11 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                     onClick={() => setPaymentChoice('Bayar di Kasir')}
                     className={`w-full rounded-2xl border p-4 flex items-center gap-3.5 text-left transition ${
                       paymentChoice === 'Bayar di Kasir'
-                        ? 'border-[#65a30d] bg-lime-50/40 ring-1 ring-[#84cc16]/40'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        ? 'border-[#1d5bd6] bg-blue-50/60 ring-1 ring-[#1d5bd6]/30'
+                        : 'border-slate-200 bg-white hover:border-blue-200'
                     }`}
                   >
-                    <span className="w-10 h-10 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center shrink-0">
+                    <span className="w-10 h-10 rounded-xl bg-blue-50 text-[#1d5bd6] flex items-center justify-center shrink-0">
                       <Wallet className="w-5 h-5" />
                     </span>
                     <div className="flex-1 min-w-0">
@@ -1528,7 +1537,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                     <span
                       className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
                         paymentChoice === 'Bayar di Kasir'
-                          ? 'border-[#65a30d] bg-[#65a30d] text-white'
+                          ? 'border-[#1d5bd6] bg-[#1d5bd6] text-white'
                           : 'border-slate-300'
                       }`}
                     >
@@ -1584,38 +1593,38 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
               )}
             </div>
 
-            {/* Right Dark Checkout Card */}
-            <div className="lg:col-span-5 rounded-2xl bg-[#1f2123] text-white p-5 sm:p-6 space-y-4 shadow-md">
+            {/* Right Checkout Summary Card (Matched to EZ POS Cobalt Blue) */}
+            <div className="lg:col-span-5 rounded-2xl bg-gradient-to-br from-[#1a56d4] via-[#154cc2] to-[#113ea3] text-white p-5 sm:p-6 space-y-4 shadow-md">
               <div className="space-y-2.5 text-xs sm:text-sm">
-                <div className="flex items-center justify-between text-slate-300">
+                <div className="flex items-center justify-between text-blue-100">
                   <span>Total Belanja ({financials.selectedQty} Barang)</span>
                   <span className="font-mono-num font-bold text-white">
                     {formatRupiah(financials.subtotal)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-slate-300">
+                <div className="flex items-center justify-between text-blue-100">
                   <span>Diskon</span>
                   <span className="font-mono-num font-bold text-white">{formatRupiah(0)}</span>
                 </div>
-                <div className="flex items-center justify-between text-slate-300">
+                <div className="flex items-center justify-between text-blue-100">
                   <span>Biaya Layanan</span>
                   <span className="font-mono-num font-bold text-white">
                     {formatRupiah(financials.serviceAmount)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-slate-300">
+                <div className="flex items-center justify-between text-blue-100">
                   <span>Biaya Pajak</span>
                   <span className="font-mono-num font-bold text-white">
                     {formatRupiah(financials.taxAmount)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-slate-300">
+                <div className="flex items-center justify-between text-blue-100">
                   <span>Adjustment</span>
                   <span className="font-mono-num font-bold text-white">{formatRupiah(0)}</span>
                 </div>
               </div>
 
-              <div className="border-t border-white/15 pt-4 flex items-center justify-between">
+              <div className="border-t border-white/20 pt-4 flex items-center justify-between">
                 <span className="text-sm font-bold text-white">Total Pembayaran</span>
                 <span className="text-lg sm:text-xl font-extrabold font-mono-num text-white">
                   {formatRupiah(financials.total)}
@@ -1626,7 +1635,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleSubmitOrder()}
-                className="w-full rounded-xl bg-[#65a30d] hover:bg-[#84cc16] text-slate-950 font-extrabold py-3.5 text-sm transition disabled:opacity-60"
+                className="w-full rounded-xl bg-white hover:bg-blue-50 text-[#1549b8] font-extrabold py-3.5 text-sm transition disabled:opacity-60 shadow-sm"
               >
                 {submitting ? 'Mengirim Pesanan...' : 'Bayar'}
               </button>
@@ -1638,8 +1647,8 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
       {/* STEP 5: SUCCESS & LIVE TRACKING */}
       {step === 'success' && submittedOrder && (
         <main className="flex-1 max-w-2xl w-full mx-auto px-4 py-8">
-          <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-6 sm:p-8 space-y-5 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+          <div className="rounded-2xl bg-white border border-blue-200/70 shadow-sm p-6 sm:p-8 space-y-5 text-center">
+            <div className="w-14 h-14 rounded-2xl bg-blue-50 text-[#1d5bd6] flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-8 h-8" />
             </div>
 
@@ -1652,13 +1661,13 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
               </p>
             </div>
 
-            <div className="rounded-2xl bg-slate-50 border border-slate-200/80 p-4 text-left space-y-2.5 text-xs sm:text-sm">
+            <div className="rounded-2xl bg-blue-50/40 border border-blue-200/70 p-4 text-left space-y-2.5 text-xs sm:text-sm">
               <div className="flex items-center justify-between">
                 <span className="text-slate-500">Status Pesanan</span>
                 <span
                   className={`font-bold px-2.5 py-1 rounded-lg text-xs ${
                     submittedOrder.posStatus === 'paid' || submittedOrder.status === 'selesai'
-                      ? 'bg-emerald-100 text-emerald-800'
+                      ? 'bg-[#1d5bd6] text-white'
                       : submittedOrder.posStatus === 'voided' ||
                         submittedOrder.status === 'dibatalkan'
                       ? 'bg-red-100 text-red-700'
@@ -1715,9 +1724,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                 ))}
               </div>
 
-              <div className="border-t border-slate-200 pt-2.5 flex items-center justify-between font-extrabold text-slate-900">
+              <div className="border-t border-blue-200/70 pt-2.5 flex items-center justify-between font-extrabold text-slate-900">
                 <span>Total Pembayaran</span>
-                <span className="font-mono-num text-[#65a30d]">
+                <span className="font-mono-num text-[#1d5bd6]">
                   {formatRupiah(submittedOrder.total)}
                 </span>
               </div>
@@ -1726,7 +1735,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
             <button
               type="button"
               onClick={() => setStep('catalog')}
-              className="w-full rounded-xl bg-[#a3e635] hover:bg-[#84cc16] text-slate-950 font-extrabold py-3 text-sm"
+              className="w-full rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold py-3 text-sm transition"
             >
               Pesan Lagi
             </button>
@@ -1824,12 +1833,12 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                           onClick={() => setOptVariant(v)}
                           className={`w-full rounded-xl border px-3.5 py-2.5 flex items-center justify-between text-xs transition ${
                             active
-                              ? 'border-[#65a30d] bg-lime-50/70 font-bold text-slate-900'
+                              ? 'border-[#1d5bd6] bg-blue-50/70 font-bold text-slate-900'
                               : 'border-slate-200 text-slate-700'
                           }`}
                         >
                           <span>{v.name}</span>
-                          <span className="font-mono-num text-[#65a30d] font-bold">
+                          <span className="font-mono-num text-[#1d5bd6] font-bold">
                             {formatRupiah(vPrice)}
                             {storefront.businessType === 'percetakan' &&
                             configProduct.printPricingMode === 'area'
@@ -1870,7 +1879,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                                   );
                                 }
                               }}
-                              className="w-4 h-4 accent-[#65a30d]"
+                              className="w-4 h-4 accent-[#1d5bd6]"
                             />
                             <span className="font-semibold text-slate-800">{m.name}</span>
                           </span>
@@ -1912,7 +1921,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setOptQty((q) => q + 1)}
-                    className="w-8 h-8 rounded-lg bg-[#a3e635] flex items-center justify-center"
+                    className="w-8 h-8 rounded-lg bg-[#1d5bd6] hover:bg-[#1749b0] text-white flex items-center justify-center"
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -1920,7 +1929,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
                 <button
                   type="submit"
-                  className="rounded-xl bg-[#a3e635] hover:bg-[#84cc16] text-slate-950 font-extrabold px-5 py-3 text-xs"
+                  className="rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold px-5 py-3 text-xs transition"
                 >
                   + Tambah ke Keranjang
                 </button>
@@ -1942,7 +1951,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
               <X className="w-5 h-5" />
             </button>
 
-            <h3 className="text-xl font-extrabold text-[#4c1d95] text-center tracking-wide pt-1">
+            <h3 className="text-xl font-extrabold text-[#1d5bd6] text-center tracking-wide pt-1">
               MASUK
             </h3>
 
@@ -1956,7 +1965,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="Nama panggilan"
-                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#4c1d95] focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#1d5bd6] focus:outline-none"
                 />
               </div>
 
@@ -1969,7 +1978,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   placeholder="08xxxxxxxxxx"
-                  className="w-full rounded-xl border-2 border-slate-800 px-3.5 py-2.5 text-sm font-mono-num focus:border-[#4c1d95] focus:outline-none"
+                  className="w-full rounded-xl border-2 border-blue-200 px-3.5 py-2.5 text-sm font-mono-num focus:border-[#1d5bd6] focus:outline-none"
                 />
               </div>
 
@@ -1981,7 +1990,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   setPhoneModalOpen(false);
                   if (phoneModalMode === 'checkout') setStep('payment');
                 }}
-                className="w-full rounded-xl bg-[#4c1d95] hover:bg-[#3b0764] text-white font-extrabold py-3 text-sm"
+                className="w-full rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white font-extrabold py-3 text-sm transition"
               >
                 MASUK
               </button>
@@ -1994,7 +2003,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                     setPhoneModalOpen(false);
                     if (phoneModalMode === 'checkout') setStep('payment');
                   }}
-                  className="w-full text-center text-xs font-bold text-[#4c1d95] hover:underline py-1"
+                  className="w-full text-center text-xs font-bold text-[#1d5bd6] hover:underline py-1"
                 >
                   Lewati
                 </button>
@@ -2039,7 +2048,7 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
       )}
 
       {/* FOOTER */}
-      <footer className="mt-auto border-t border-slate-200 bg-white px-4 py-4 text-center text-[11px] text-slate-400">
+      <footer className="mt-auto border-t border-blue-200/70 bg-white/90 px-4 py-4 text-center text-[11px] text-slate-500">
         © {new Date().getFullYear()} {storefront.outletName} · Order Online (/order-online/{storefront.slug})
       </footer>
     </div>

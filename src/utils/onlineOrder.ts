@@ -1,4 +1,13 @@
 import {
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
   BusinessType,
   CartItem,
   OrderStatus,
@@ -10,6 +19,11 @@ import {
   TableItem,
 } from '../types/pos';
 import { getDefaultServerOrigin } from './clientServerSync';
+import {
+  estimateJsonBytes,
+  sanitizeForFirestore,
+  toSafeFirestoreId,
+} from './firebaseSync';
 
 export function getDefaultOnlineOrderDomain(): string {
   const envUrl =
@@ -252,9 +266,408 @@ function getApiBase(): string {
   return getDefaultServerOrigin();
 }
 
+function buildFirestoreSafeStorefrontMap(
+  payload: PublicStorefrontPayload
+): Record<string, unknown> {
+  const cleanCopy: PublicStorefrontPayload = {
+    ...payload,
+    slug: slugifyOutletName(payload.slug),
+  };
+  delete cleanCopy.ownerKey;
+  let sanitized = sanitizeForFirestore(cleanCopy) as unknown as Record<string, unknown>;
+  if (estimateJsonBytes(sanitized) > 800_000) {
+    // Strip inline base64 product images so catalog fits comfortably inside Firestore 1MB limit
+    const compactProducts = (payload.products || []).map((p) => ({
+      ...p,
+      image:
+        typeof p.image === 'string' && p.image.startsWith('data:image/')
+          ? ''
+          : p.image || '',
+    }));
+    sanitized = sanitizeForFirestore({
+      ...cleanCopy,
+      products: compactProducts,
+    }) as unknown as Record<string, unknown>;
+  }
+  if (estimateJsonBytes(sanitized) > 850_000) {
+    sanitized = sanitizeForFirestore({
+      ...cleanCopy,
+      outletLogo:
+        typeof cleanCopy.outletLogo === 'string' &&
+        cleanCopy.outletLogo.startsWith('data:image/')
+          ? ''
+          : cleanCopy.outletLogo || '',
+      qrisImage:
+        typeof cleanCopy.qrisImage === 'string' &&
+        cleanCopy.qrisImage.startsWith('data:image/')
+          ? ''
+          : cleanCopy.qrisImage || '',
+      products: (payload.products || []).slice(0, 400).map((p) => ({
+        ...p,
+        image:
+          typeof p.image === 'string' && p.image.startsWith('data:image/')
+            ? ''
+            : p.image || '',
+      })),
+    }) as unknown as Record<string, unknown>;
+  }
+  return sanitized;
+}
+
+export async function checkSlugAvailabilityFirestore(
+  slug: string,
+  firebaseOwnerId: string
+): Promise<{
+  checked: boolean;
+  available: boolean;
+  slug: string;
+  suggestion?: string;
+  message?: string;
+}> {
+  const safeSlug = slugifyOutletName(slug);
+  const safeOwnerId = toSafeFirestoreId(firebaseOwnerId, 'owner');
+  try {
+    const snap = await getDoc(doc(db, 'storefronts', safeSlug));
+    if (!snap.exists()) {
+      return {
+        checked: true,
+        available: true,
+        slug: safeSlug,
+        message: `Link /order-online/${safeSlug} tersedia dan siap digunakan.`,
+      };
+    }
+    const existingOwnerId = String(snap.data()?.ownerId || '');
+    if (existingOwnerId === safeOwnerId) {
+      return {
+        checked: true,
+        available: true,
+        slug: safeSlug,
+        message: `Link /order-online/${safeSlug} milik outlet Anda dan aktif di cloud.`,
+      };
+    }
+    return {
+      checked: true,
+      available: false,
+      slug: safeSlug,
+      suggestion: `${safeSlug}-${Math.random().toString(36).slice(2, 5)}`,
+      message: `Link /order-online/${safeSlug} sudah digunakan oleh outlet lain.`,
+    };
+  } catch {
+    return {
+      checked: false,
+      available: true,
+      slug: safeSlug,
+    };
+  }
+}
+
+export async function publishStorefrontToFirestore(
+  firebaseOwnerId: string,
+  payload: PublicStorefrontPayload
+): Promise<{
+  ok: boolean;
+  conflict?: boolean;
+  suggestion?: string;
+  message?: string;
+}> {
+  const safeSlug = slugifyOutletName(payload.slug);
+  const safeOwnerId = toSafeFirestoreId(firebaseOwnerId, 'owner');
+  const path = `storefronts/${safeSlug}`;
+  const ref = doc(db, 'storefronts', safeSlug);
+  const safePayload = buildFirestoreSafeStorefrontMap(payload);
+  const nowIso = new Date().toISOString().slice(0, 64);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const existingOwner = String(snap.data()?.ownerId || '');
+      if (existingOwner && existingOwner !== safeOwnerId) {
+        return {
+          ok: false,
+          conflict: true,
+          suggestion: `${safeSlug}-${Math.random().toString(36).slice(2, 5)}`,
+          message: `Link /order-online/${safeSlug} sudah digunakan oleh outlet lain.`,
+        };
+      }
+      await updateDoc(ref, {
+        enabled: Boolean(payload.enabled),
+        updatedAtIso: nowIso,
+        payload: safePayload,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        slug: safeSlug,
+        ownerId: safeOwnerId,
+        enabled: Boolean(payload.enabled),
+        updatedAtIso: nowIso,
+        payload: safePayload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { ok: true, message: 'Storefront tersinkron ke cloud.' };
+  } catch (error) {
+    console.warn('publishStorefrontToFirestore failed:', path, error);
+    return {
+      ok: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : 'Gagal mempublikasikan storefront ke cloud.',
+    };
+  }
+}
+
+export async function fetchStorefrontFromFirestore(slug: string): Promise<{
+  found: boolean;
+  ok: boolean;
+  disabled?: boolean;
+  storefront?: PublicStorefrontPayload;
+  message?: string;
+}> {
+  const safeSlug = slugifyOutletName(slug);
+  try {
+    const snap = await getDoc(doc(db, 'storefronts', safeSlug));
+    if (!snap.exists()) {
+      return { found: false, ok: false };
+    }
+    const raw = snap.data();
+    const enabled = raw?.enabled !== false;
+    const payload = raw?.payload as PublicStorefrontPayload | undefined;
+    if (!enabled) {
+      return {
+        found: true,
+        ok: false,
+        disabled: true,
+        message: 'Order Online sedang ditutup sementara oleh outlet.',
+      };
+    }
+    if (payload && typeof payload === 'object') {
+      const normalized: PublicStorefrontPayload = {
+        ...payload,
+        slug: safeSlug,
+        enabled: true,
+        products: Array.isArray(payload.products) ? payload.products : [],
+        tables: Array.isArray(payload.tables) ? payload.tables : [],
+        priceCategories: Array.isArray(payload.priceCategories)
+          ? payload.priceCategories
+          : [],
+      };
+      saveLocalStorefrontSnapshot(normalized);
+      return { found: true, ok: true, storefront: normalized };
+    }
+    return { found: false, ok: false };
+  } catch {
+    return { found: false, ok: false };
+  }
+}
+
+export async function submitOnlineOrderToFirestore(
+  slug: string,
+  order: IncomingOnlineOrderPayload
+): Promise<{
+  ok: boolean;
+  tried: boolean;
+  order: IncomingOnlineOrderPayload;
+  message?: string;
+}> {
+  const safeSlug = slugifyOutletName(slug);
+  const safeOrderId = toSafeFirestoreId(order.id, 'ol');
+  try {
+    const storeSnap = await getDoc(doc(db, 'storefronts', safeSlug));
+    if (!storeSnap.exists()) {
+      return { ok: false, tried: false, order };
+    }
+    const storeData = storeSnap.data();
+    if (storeData?.enabled === false) {
+      return {
+        ok: false,
+        tried: true,
+        order,
+        message: 'Order Online sedang ditutup sementara oleh outlet.',
+      };
+    }
+    const ownerId = String(storeData?.ownerId || '');
+    if (!ownerId) {
+      return { ok: false, tried: false, order };
+    }
+    const normalizedOrder: IncomingOnlineOrderPayload = {
+      ...order,
+      id: safeOrderId,
+      slug: safeSlug,
+      status: 'menunggu_konfirmasi',
+    };
+    const safeData = sanitizeForFirestore(normalizedOrder) as unknown as Record<string, unknown>;
+    const safeTotal = Math.max(
+      0,
+      Number.isFinite(Number(order.total)) ? Number(order.total) : 0
+    );
+    const paymentChoice: 'QRIS' | 'Bayar di Kasir' =
+      order.paymentChoice === 'QRIS' ? 'QRIS' : 'Bayar di Kasir';
+    const source: 'web' | 'qr_table' =
+      order.source === 'qr_table' ? 'qr_table' : 'web';
+
+    await setDoc(doc(db, 'storefronts', safeSlug, 'orders', safeOrderId), {
+      orderId: safeOrderId,
+      slug: safeSlug,
+      ownerId,
+      status: 'menunggu_konfirmasi',
+      ackedByPos: false,
+      total: safeTotal,
+      paymentChoice,
+      source,
+      data: safeData,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    saveLocalOrderTracking(normalizedOrder);
+    return { ok: true, tried: true, order: normalizedOrder };
+  } catch (error) {
+    console.warn('submitOnlineOrderToFirestore failed:', safeSlug, error);
+    return {
+      ok: false,
+      tried: true,
+      order,
+      message: 'Pesanan gagal dikirim ke cloud. Mencoba jalur cadangan...',
+    };
+  }
+}
+
+export async function fetchOnlineOrderStatusFromFirestore(
+  slug: string,
+  orderId: string
+): Promise<IncomingOnlineOrderPayload | null> {
+  const safeSlug = slugifyOutletName(slug);
+  const safeOrderId = toSafeFirestoreId(orderId, 'ol');
+  try {
+    const snap = await getDoc(doc(db, 'storefronts', safeSlug, 'orders', safeOrderId));
+    if (!snap.exists()) return null;
+    const raw = snap.data();
+    const d = raw?.data as IncomingOnlineOrderPayload | undefined;
+    if (!d || typeof d !== 'object') return null;
+    const merged: IncomingOnlineOrderPayload = {
+      ...d,
+      status: (raw?.status as IncomingOnlineOrderPayload['status']) || d.status,
+    };
+    saveLocalOrderTracking(merged);
+    return merged;
+  } catch {
+    return null;
+  }
+}
+
+export function subscribeOnlineOrderStatusFirestore(
+  slug: string,
+  orderId: string,
+  onUpdate: (order: IncomingOnlineOrderPayload) => void
+): () => void {
+  const safeSlug = slugifyOutletName(slug);
+  const safeOrderId = toSafeFirestoreId(orderId, 'ol');
+  const path = `storefronts/${safeSlug}/orders/${safeOrderId}`;
+  try {
+    return onSnapshot(
+      doc(db, 'storefronts', safeSlug, 'orders', safeOrderId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const raw = snap.data();
+        const d = raw?.data as IncomingOnlineOrderPayload | undefined;
+        if (!d || typeof d !== 'object') return;
+        const merged: IncomingOnlineOrderPayload = {
+          ...d,
+          status: (raw?.status as IncomingOnlineOrderPayload['status']) || d.status,
+        };
+        saveLocalOrderTracking(merged);
+        onUpdate(merged);
+      },
+      (err) => {
+        console.warn('Online order status listener warning:', path, err);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function ackOnlineOrdersInFirestore(
+  slug: string,
+  orderIds: string[]
+): Promise<void> {
+  if (!orderIds.length) return;
+  const safeSlug = slugifyOutletName(slug);
+  await Promise.all(
+    orderIds.map(async (rawId) => {
+      const safeOrderId = toSafeFirestoreId(rawId, 'ol');
+      const path = `storefronts/${safeSlug}/orders/${safeOrderId}`;
+      try {
+        await updateDoc(doc(db, 'storefronts', safeSlug, 'orders', safeOrderId), {
+          ackedByPos: true,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        console.warn('ackOnlineOrdersInFirestore warning:', path, error);
+      }
+    })
+  );
+}
+
+export async function updateOnlineOrderStatusInFirestore(
+  slug: string,
+  orderId: string,
+  patch: {
+    status: IncomingOnlineOrderPayload['status'];
+    posOrderNumber?: string;
+    posQueueNumber?: number;
+    posStatus?: OrderStatus;
+    spkStatus?: SpkProductionStatus;
+    ackedByPos?: boolean;
+  }
+): Promise<void> {
+  const safeSlug = slugifyOutletName(slug);
+  const safeOrderId = toSafeFirestoreId(orderId, 'ol');
+  const path = `storefronts/${safeSlug}/orders/${safeOrderId}`;
+  const ref = doc(db, 'storefronts', safeSlug, 'orders', safeOrderId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const raw = snap.data();
+    const existingData = (raw?.data && typeof raw.data === 'object'
+      ? (raw.data as Record<string, unknown>)
+      : {}) as Record<string, unknown>;
+    const mergedData = sanitizeForFirestore({
+      ...existingData,
+      status: patch.status,
+      ...(patch.posOrderNumber !== undefined
+        ? { posOrderNumber: patch.posOrderNumber }
+        : {}),
+      ...(patch.posQueueNumber !== undefined
+        ? { posQueueNumber: patch.posQueueNumber }
+        : {}),
+      ...(patch.posStatus !== undefined ? { posStatus: patch.posStatus } : {}),
+      ...(patch.spkStatus !== undefined ? { spkStatus: patch.spkStatus } : {}),
+    });
+    const updateBody: Record<string, unknown> = {
+      status: patch.status,
+      data: mergedData,
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.ackedByPos !== undefined) {
+      updateBody.ackedByPos = patch.ackedByPos;
+    }
+    await updateDoc(ref, updateBody);
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    } catch {
+      console.warn('updateOnlineOrderStatusInFirestore warning:', path);
+    }
+  }
+}
+
 export async function checkSlugAvailabilityApi(
   slug: string,
-  ownerKey: string
+  ownerKey: string,
+  firebaseOwnerId?: string
 ): Promise<{
   ok: boolean;
   available: boolean;
@@ -263,12 +676,28 @@ export async function checkSlugAvailabilityApi(
   message?: string;
 }> {
   const safeSlug = slugifyOutletName(slug);
+  if (firebaseOwnerId) {
+    const fsRes = await checkSlugAvailabilityFirestore(safeSlug, firebaseOwnerId);
+    if (fsRes.checked) {
+      return {
+        ok: true,
+        available: fsRes.available,
+        slug: fsRes.slug,
+        suggestion: fsRes.suggestion,
+        message: fsRes.message,
+      };
+    }
+  }
   try {
     const res = await fetch(
       `${getApiBase()}/api/online-order/check-slug?slug=${encodeURIComponent(
         safeSlug
       )}&ownerKey=${encodeURIComponent(ownerKey)}`
     );
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      throw new Error('Non-JSON response');
+    }
     const data = await res.json();
     return {
       ok: Boolean(res.ok),
@@ -282,7 +711,9 @@ export async function checkSlugAvailabilityApi(
       ok: false,
       available: true,
       slug: safeSlug,
-      message: 'Server sedang offline; pengecekan memakai cache lokal.',
+      message: firebaseOwnerId
+        ? 'Siap digunakan (tersimpan di cloud saat Anda menekan Simpan).'
+        : 'Login Akun Google agar link Order Online bisa dibuka pelanggan dari HP lain.',
     };
   }
 }
@@ -302,6 +733,10 @@ export async function publishStorefrontApi(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { ok: false, message: 'Server lokal tidak aktif (mode static hosting).' };
+    }
     const data = await res.json();
     if (res.status === 409) {
       return {
@@ -330,41 +765,59 @@ export async function fetchStorefrontApi(slug: string): Promise<{
   message?: string;
 }> {
   const safeSlug = slugifyOutletName(slug);
+
+  // 1. Utamakan Firestore agar berfungsi di Vercel & semua HP/perangkat pelanggan
+  const fsRes = await fetchStorefrontFromFirestore(safeSlug);
+  if (fsRes.found) {
+    if (fsRes.ok && fsRes.storefront) {
+      return { ok: true, storefront: fsRes.storefront };
+    }
+    if (fsRes.disabled) {
+      return {
+        ok: false,
+        disabled: true,
+        message: fsRes.message || 'Order Online sedang ditutup sementara oleh outlet.',
+      };
+    }
+  }
+
+  // 2. Fallback ke server lokal (jika berjalan di dev / LAN)
   try {
     const res = await fetch(
       `${getApiBase()}/api/online-order/storefront/${encodeURIComponent(safeSlug)}`
     );
-    const data = await res.json();
-    if (res.ok && data.ok && data.storefront) {
-      saveLocalStorefrontSnapshot(data.storefront);
-      return { ok: true, storefront: data.storefront as PublicStorefrontPayload };
-    }
-    if (res.status === 403 || data.disabled) {
-      return {
-        ok: false,
-        disabled: true,
-        message: data.message || 'Order Online sedang ditutup sementara oleh outlet.',
-      };
-    }
-    if (res.status === 404) {
-      const local = loadLocalStorefrontSnapshot(safeSlug);
-      if (local) {
-        return local.enabled
-          ? { ok: true, storefront: local }
-          : { ok: false, disabled: true, message: 'Order Online sedang ditutup sementara.' };
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await res.json();
+      if (res.ok && data.ok && data.storefront) {
+        saveLocalStorefrontSnapshot(data.storefront);
+        return { ok: true, storefront: data.storefront as PublicStorefrontPayload };
       }
-      return { ok: false, notFound: true, message: data.message || 'Toko tidak ditemukan.' };
+      if (res.status === 403 || data.disabled) {
+        return {
+          ok: false,
+          disabled: true,
+          message: data.message || 'Order Online sedang ditutup sementara oleh outlet.',
+        };
+      }
     }
   } catch {
     // fallback to local snapshot
   }
+
+  // 3. Fallback ke cache browser yang sama
   const local = loadLocalStorefrontSnapshot(safeSlug);
   if (local) {
     return local.enabled
       ? { ok: true, storefront: local }
       : { ok: false, disabled: true, message: 'Order Online sedang ditutup sementara.' };
   }
-  return { ok: false, notFound: true, message: 'Storefront tidak ditemukan atau offline.' };
+  return {
+    ok: false,
+    notFound: true,
+    message:
+      'Halaman toko belum tersedia online. Pastikan pemilik sudah login Google di POS/Back Office dan mengaktifkan Order Online.',
+  };
 }
 
 export async function submitOnlineOrderApi(
@@ -373,6 +826,17 @@ export async function submitOnlineOrderApi(
 ): Promise<{ ok: boolean; order: IncomingOnlineOrderPayload; message?: string }> {
   const safeSlug = slugifyOutletName(slug);
   queueLocalPendingOnlineOrder(order);
+
+  // 1. Utamakan Firestore agar pesanan dari HP pelanggan langsung masuk ke kasir
+  const fsRes = await submitOnlineOrderToFirestore(safeSlug, order);
+  if (fsRes.ok) {
+    return { ok: true, order: fsRes.order };
+  }
+  if (fsRes.tried && fsRes.message?.includes('ditutup')) {
+    return { ok: false, order: fsRes.order, message: fsRes.message };
+  }
+
+  // 2. Fallback ke Express server lokal
   try {
     const res = await fetch(
       `${getApiBase()}/api/online-order/storefront/${encodeURIComponent(safeSlug)}/orders`,
@@ -382,20 +846,30 @@ export async function submitOnlineOrderApi(
         body: JSON.stringify(order),
       }
     );
-    const data = await res.json();
-    if (res.ok && data.ok && data.order) {
-      saveLocalOrderTracking(data.order);
-      return { ok: true, order: data.order as IncomingOnlineOrderPayload };
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await res.json();
+      if (res.ok && data.ok && data.order) {
+        saveLocalOrderTracking(data.order);
+        return { ok: true, order: data.order as IncomingOnlineOrderPayload };
+      }
+      return {
+        ok: false,
+        order,
+        message: data.message || 'Pesanan gagal dikirim ke kasir.',
+      };
     }
-    return {
-      ok: false,
-      order,
-      message: data.message || 'Pesanan gagal dikirim ke kasir.',
-    };
   } catch {
     // Still stored in local queue for same-browser delivery
-    return { ok: true, order };
   }
+
+  return fsRes.tried
+    ? {
+        ok: false,
+        order,
+        message: fsRes.message || 'Pesanan gagal dikirim ke kasir. Pastikan koneksi internet aktif.',
+      }
+    : { ok: true, order };
 }
 
 export async function fetchPendingOnlineOrdersApi(
@@ -409,7 +883,8 @@ export async function fetchPendingOnlineOrdersApi(
         safeSlug
       )}/orders?ownerKey=${encodeURIComponent(ownerKey)}`
     );
-    if (!res.ok) return [];
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) return [];
     const data = await res.json();
     return Array.isArray(data.orders) ? (data.orders as IncomingOnlineOrderPayload[]) : [];
   } catch {
@@ -472,13 +947,17 @@ export async function fetchOnlineOrderStatusApi(
   orderId: string
 ): Promise<IncomingOnlineOrderPayload | null> {
   const safeSlug = slugifyOutletName(slug);
+  const fsOrder = await fetchOnlineOrderStatusFromFirestore(safeSlug, orderId);
+  if (fsOrder) return fsOrder;
+
   try {
     const res = await fetch(
       `${getApiBase()}/api/online-order/storefront/${encodeURIComponent(
         safeSlug
       )}/orders/${encodeURIComponent(orderId)}`
     );
-    if (res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
       const data = await res.json();
       if (data.ok && data.order) {
         saveLocalOrderTracking(data.order);
