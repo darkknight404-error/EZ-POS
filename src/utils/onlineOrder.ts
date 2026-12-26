@@ -266,6 +266,48 @@ function getApiBase(): string {
   return getDefaultServerOrigin();
 }
 
+function stripNestedArrays<T>(value: T, insideArray = false): T {
+  if (Array.isArray(value)) {
+    const cleaned = value
+      .filter((item) => item !== undefined)
+      .map((item) =>
+        Array.isArray(item) && insideArray
+          ? item.map((sub) => String(sub ?? '')).join(', ')
+          : stripNestedArrays(item, true)
+      );
+    return cleaned as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined || typeof v === 'function') continue;
+      out[k] = stripNestedArrays(v, false);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function stripLargeDataUrls<T>(value: T, maxLen: number): T {
+  if (typeof value === 'string') {
+    if (value.startsWith('data:image/') && value.length > maxLen) {
+      return '' as unknown as T;
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => stripLargeDataUrls(item, maxLen)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = stripLargeDataUrls(v, maxLen);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 function buildFirestoreSafeStorefrontMap(
   payload: PublicStorefrontPayload
 ): Record<string, unknown> {
@@ -274,42 +316,62 @@ function buildFirestoreSafeStorefrontMap(
     slug: slugifyOutletName(payload.slug),
   };
   delete cleanCopy.ownerKey;
-  let sanitized = sanitizeForFirestore(cleanCopy) as unknown as Record<string, unknown>;
-  if (estimateJsonBytes(sanitized) > 800_000) {
-    // Strip inline base64 product images so catalog fits comfortably inside Firestore 1MB limit
-    const compactProducts = (payload.products || []).map((p) => ({
-      ...p,
-      image:
-        typeof p.image === 'string' && p.image.startsWith('data:image/')
-          ? ''
-          : p.image || '',
-    }));
-    sanitized = sanitizeForFirestore({
-      ...cleanCopy,
-      products: compactProducts,
-    }) as unknown as Record<string, unknown>;
+  let sanitized = stripNestedArrays(
+    sanitizeForFirestore(cleanCopy)
+  ) as unknown as Record<string, unknown>;
+
+  if (estimateJsonBytes(sanitized) > 620_000) {
+    // Strip inline base64 product images over 24KB first
+    sanitized = stripNestedArrays(
+      sanitizeForFirestore({
+        ...cleanCopy,
+        products: (payload.products || []).map((p) => ({
+          ...p,
+          image:
+            typeof p.image === 'string' &&
+            p.image.startsWith('data:image/') &&
+            p.image.length > 24_000
+              ? ''
+              : p.image || '',
+        })),
+      })
+    ) as unknown as Record<string, unknown>;
   }
-  if (estimateJsonBytes(sanitized) > 850_000) {
-    sanitized = sanitizeForFirestore({
-      ...cleanCopy,
-      outletLogo:
-        typeof cleanCopy.outletLogo === 'string' &&
-        cleanCopy.outletLogo.startsWith('data:image/')
-          ? ''
-          : cleanCopy.outletLogo || '',
-      qrisImage:
-        typeof cleanCopy.qrisImage === 'string' &&
-        cleanCopy.qrisImage.startsWith('data:image/')
-          ? ''
-          : cleanCopy.qrisImage || '',
-      products: (payload.products || []).slice(0, 400).map((p) => ({
-        ...p,
-        image:
-          typeof p.image === 'string' && p.image.startsWith('data:image/')
-            ? ''
-            : p.image || '',
-      })),
-    }) as unknown as Record<string, unknown>;
+
+  if (estimateJsonBytes(sanitized) > 680_000) {
+    // Strip all inline base64 product images
+    sanitized = stripNestedArrays(
+      sanitizeForFirestore({
+        ...cleanCopy,
+        products: (payload.products || []).map((p) => ({
+          ...p,
+          image:
+            typeof p.image === 'string' && p.image.startsWith('data:image/')
+              ? ''
+              : p.image || '',
+        })),
+      })
+    ) as unknown as Record<string, unknown>;
+  }
+
+  if (estimateJsonBytes(sanitized) > 720_000) {
+    // Strip oversized inline logo/QRIS and cap products to stay safely under 1MB Firestore limit
+    const stripped = stripLargeDataUrls(
+      {
+        ...cleanCopy,
+        products: (payload.products || []).slice(0, 350).map((p) => ({
+          ...p,
+          image:
+            typeof p.image === 'string' && p.image.startsWith('data:image/')
+              ? ''
+              : p.image || '',
+        })),
+      },
+      60_000
+    );
+    sanitized = stripNestedArrays(
+      sanitizeForFirestore(stripped)
+    ) as unknown as Record<string, unknown>;
   }
   return sanitized;
 }
@@ -408,13 +470,70 @@ export async function publishStorefrontToFirestore(
     }
     return { ok: true, message: 'Storefront tersinkron ke cloud.' };
   } catch (error) {
-    console.warn('publishStorefrontToFirestore failed:', path, error);
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    const raw = error instanceof Error ? error.message : String(error || '');
+    console.warn('publishStorefrontToFirestore failed:', path, code, raw);
+    const bytes = estimateJsonBytes(safePayload);
     return {
       ok: false,
-      message:
-        error instanceof Error
-          ? error.message
-          : 'Gagal mempublikasikan storefront ke cloud.',
+      message: `Gagal publish ke cloud (${code || 'error'}${bytes > 700_000 ? `, ${Math.round(bytes / 1024)}KB` : ''}): ${raw}`,
+    };
+  }
+}
+
+export async function checkStorefrontPublishedFirestore(
+  slug: string,
+  firebaseOwnerId?: string
+): Promise<{
+  status: 'online' | 'disabled' | 'not_found' | 'conflict' | 'error';
+  updatedAtIso?: string;
+  productCount?: number;
+  message?: string;
+}> {
+  const safeSlug = slugifyOutletName(slug);
+  try {
+    const snap = await getDoc(doc(db, 'storefronts', safeSlug));
+    if (!snap.exists()) {
+      return {
+        status: 'not_found',
+        message: `Link /order-online/${safeSlug} belum ada di cloud.`,
+      };
+    }
+    const raw = snap.data();
+    const ownerId = String(raw?.ownerId || '');
+    if (firebaseOwnerId && ownerId && ownerId !== toSafeFirestoreId(firebaseOwnerId, 'owner')) {
+      return {
+        status: 'conflict',
+        message: `Slug /order-online/${safeSlug} sedang dipakai akun/toko lain.`,
+      };
+    }
+    const payload = raw?.payload as PublicStorefrontPayload | undefined;
+    const productCount = Array.isArray(payload?.products) ? payload.products.length : 0;
+    if (raw?.enabled === false) {
+      return {
+        status: 'disabled',
+        updatedAtIso: String(raw?.updatedAtIso || ''),
+        productCount,
+        message: `Storefront /order-online/${safeSlug} terbit tetapi sedang dinonaktifkan.`,
+      };
+    }
+    return {
+      status: 'online',
+      updatedAtIso: String(raw?.updatedAtIso || ''),
+      productCount,
+      message: `Online di cloud (${productCount} produk siap dipesan dari HP pelanggan).`,
+    };
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    return {
+      status: 'error',
+      message: `Gagal memeriksa status cloud (${code || 'network'}).`,
     };
   }
 }
@@ -423,6 +542,8 @@ export async function fetchStorefrontFromFirestore(slug: string): Promise<{
   found: boolean;
   ok: boolean;
   disabled?: boolean;
+  errorCode?: string;
+  errorMessage?: string;
   storefront?: PublicStorefrontPayload;
   message?: string;
 }> {
@@ -458,8 +579,14 @@ export async function fetchStorefrontFromFirestore(slug: string): Promise<{
       return { found: true, ok: true, storefront: normalized };
     }
     return { found: false, ok: false };
-  } catch {
-    return { found: false, ok: false };
+  } catch (error) {
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    const msg = error instanceof Error ? error.message : String(error || '');
+    console.warn('fetchStorefrontFromFirestore failed:', safeSlug, code, msg);
+    return { found: false, ok: false, errorCode: code, errorMessage: msg };
   }
 }
 
@@ -815,8 +942,9 @@ export async function fetchStorefrontApi(slug: string): Promise<{
   return {
     ok: false,
     notFound: true,
-    message:
-      'Halaman toko belum tersedia online. Pastikan pemilik sudah login Google di POS/Back Office dan mengaktifkan Order Online.',
+    message: fsRes.errorCode
+      ? `Gagal menghubungi server toko (${fsRes.errorCode}). Periksa koneksi internet lalu coba muat ulang.`
+      : `Halaman toko "/order-online/${safeSlug}" belum dipublikasikan ke cloud. Buka Back Office → Order Online (sudah login Akun Google) lalu klik Simpan / Publikasikan.`,
   };
 }
 

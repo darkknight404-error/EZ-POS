@@ -15,6 +15,7 @@ import {
   buildDisplayOnlineOrderUrl,
   buildLiveOnlineOrderUrl,
   checkSlugAvailabilityApi,
+  checkStorefrontPublishedFirestore,
   getDefaultOnlineOrderDomain,
   getEffectiveOutletSlug,
   getOrCreateOnlineOwnerKey,
@@ -60,6 +61,12 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
   }>({ checking: false, available: null, message: '' });
 
   const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<{
+    checking: boolean;
+    publishing: boolean;
+    status: 'idle' | 'online' | 'disabled' | 'not_found' | 'conflict' | 'error';
+    message: string;
+  }>({ checking: false, publishing: false, status: 'idle', message: '' });
 
   useEffect(() => {
     setEnabled(s.onlineOrderEnabled !== false);
@@ -77,6 +84,61 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
   const activeHostOrigin = getDefaultOnlineOrderDomain();
   const displayUrl = buildDisplayOnlineOrderUrl(cleanSlug, undefined, customDomain);
   const liveUrl = buildLiveOnlineOrderUrl(cleanSlug);
+
+  useEffect(() => {
+    let active = true;
+    setCloudStatus((prev) => ({ ...prev, checking: true }));
+    void checkStorefrontPublishedFirestore(cleanSlug, firebaseUser?.uid).then((res) => {
+      if (!active) return;
+      setCloudStatus({
+        checking: false,
+        publishing: false,
+        status: res.status,
+        message: res.message || '',
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [cleanSlug, firebaseUser?.uid]);
+
+  const handleManualPublish = async () => {
+    if (!firebaseUser?.uid) {
+      notify('Masuk dengan Akun Google terlebih dahulu untuk mempublikasikan ke cloud.', 'error');
+      return;
+    }
+    setCloudStatus((prev) => ({ ...prev, publishing: true, message: 'Mempublikasikan ke cloud...' }));
+    const snapshot = {
+      ...buildPublicStorefrontSnapshot(),
+      slug: cleanSlug,
+      enabled,
+      openHours: openHours.trim() || '08:00 - 22:00',
+      bannerText: bannerText.trim(),
+      requirePhone,
+      allowQris: allowQris || !allowPayAtCashier,
+      allowPayAtCashier,
+      customDomain: customDomain.trim().replace(/\/+$/, '') || activeHostOrigin,
+    };
+    const pubRes = await publishStorefrontToFirestore(firebaseUser.uid, snapshot);
+    if (!pubRes.ok) {
+      setCloudStatus({
+        checking: false,
+        publishing: false,
+        status: pubRes.conflict ? 'conflict' : 'error',
+        message: pubRes.message || 'Gagal mempublikasikan storefront ke cloud.',
+      });
+      notify(pubRes.message || 'Gagal mempublikasikan storefront ke cloud.', 'error');
+      return;
+    }
+    const verify = await checkStorefrontPublishedFirestore(cleanSlug, firebaseUser.uid);
+    setCloudStatus({
+      checking: false,
+      publishing: false,
+      status: verify.status,
+      message: verify.message || 'Berhasil dipublikasikan ke cloud.',
+    });
+    notify(`Storefront /order-online/${cleanSlug} berhasil dipublikasikan ke cloud.`, 'success');
+  };
 
   const handleCheckSlug = async (candidate?: string) => {
     const targetSlug = slugifyOutletName(candidate ?? slugInput);
@@ -131,16 +193,29 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
         customDomain: nextSettings.onlineOrderCustomDomain || activeHostOrigin,
       };
       const pubRes = await publishStorefrontToFirestore(firebaseUser.uid, snapshot);
-      if (pubRes.conflict) {
+      if (!pubRes.ok) {
         setSlugCheckState({
           checking: false,
-          available: false,
+          available: pubRes.conflict ? false : null,
           suggestion: pubRes.suggestion,
-          message: pubRes.message || 'Link sudah dipakai toko lain.',
+          message: pubRes.message || 'Gagal mempublikasikan storefront ke cloud.',
         });
-        notify(pubRes.message || 'Link sudah dipakai toko lain.', 'error');
+        setCloudStatus({
+          checking: false,
+          publishing: false,
+          status: pubRes.conflict ? 'conflict' : 'error',
+          message: pubRes.message || 'Gagal mempublikasikan storefront ke cloud.',
+        });
+        notify(pubRes.message || 'Gagal mempublikasikan storefront ke cloud.', 'error');
         return;
       }
+      const verify = await checkStorefrontPublishedFirestore(cleanSlug, firebaseUser.uid);
+      setCloudStatus({
+        checking: false,
+        publishing: false,
+        status: verify.status,
+        message: verify.message || 'Online di cloud.',
+      });
     }
 
     setSlugCheckState({
@@ -259,6 +334,52 @@ export const BackOfficeOnlineOrderTab: React.FC = () => {
               )}
             </div>
           )}
+
+          {/* Live Cloud Publication Status */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-xs border ${
+              cloudStatus.status === 'online'
+                ? 'bg-blue-50/70 border-blue-200/80 text-[#1549b8]'
+                : cloudStatus.status === 'error' || cloudStatus.status === 'conflict'
+                ? 'bg-red-50 border-red-200 text-red-700'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              {cloudStatus.status === 'online' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#1d5bd6]" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <div className="min-w-0">
+                <p className="font-bold">
+                  {cloudStatus.checking
+                    ? 'Memeriksa status online...'
+                    : cloudStatus.status === 'online'
+                    ? 'Status Cloud: Aktif & Siap Di-scan'
+                    : cloudStatus.status === 'disabled'
+                    ? 'Status Cloud: Sedang Dinonaktifkan'
+                    : cloudStatus.status === 'conflict'
+                    ? 'Status Cloud: Slug Sudah Dipakai Toko Lain'
+                    : cloudStatus.status === 'error'
+                    ? 'Status Cloud: Gagal Terhubung'
+                    : 'Status Cloud: Belum Terbit Online'}
+                </p>
+                {cloudStatus.message && (
+                  <p className="text-[11px] opacity-90 break-words mt-0.5">{cloudStatus.message}</p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={cloudStatus.publishing}
+              onClick={() => void handleManualPublish()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d5bd6] hover:bg-[#1749b0] disabled:opacity-60 text-white px-3 py-1.5 text-[11px] font-bold shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${cloudStatus.publishing ? 'animate-spin' : ''}`} />
+              <span>{cloudStatus.publishing ? 'Mempublikasikan...' : 'Publikasikan Sekarang'}</span>
+            </button>
+          </div>
 
           {/* Shareable Link Box */}
           <div className="rounded-xl bg-white border border-blue-200/70 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

@@ -8230,8 +8230,9 @@ export const POSProvider: React.FC<{
 
   // Debounced publish public storefront snapshot (local cache + Express + Firestore)
   const lastPublishedStorefrontFpRef = useRef<string>('');
+  const lastStorefrontErrorToastRef = useRef<string>('');
   useEffect(() => {
-    if (clientServerConfig.mode === 'client') return;
+    if (clientServerConfig.mode === 'client' && !standaloneBackOffice) return;
     const timer = window.setTimeout(() => {
       const snapshot = buildPublicStorefrontSnapshot();
       void publishStorefrontApi(snapshot);
@@ -8242,14 +8243,15 @@ export const POSProvider: React.FC<{
         if (lastPublishedStorefrontFpRef.current !== fp) {
           lastPublishedStorefrontFpRef.current = fp;
           void publishStorefrontToFirestore(firebaseUser.uid, snapshot).then((res) => {
-            if (res.conflict) {
-              lastPublishedStorefrontFpRef.current = '';
-              notify(
-                res.message || `Link /order-online/${snapshot.slug} sudah dipakai toko lain.`,
-                'error'
-              );
-            } else if (!res.ok) {
-              lastPublishedStorefrontFpRef.current = '';
+            if (res.ok) {
+              lastStorefrontErrorToastRef.current = '';
+              return;
+            }
+            lastPublishedStorefrontFpRef.current = '';
+            const msg = res.message || `Gagal mempublikasikan /order-online/${snapshot.slug}.`;
+            if (res.conflict || lastStorefrontErrorToastRef.current !== msg) {
+              lastStorefrontErrorToastRef.current = msg;
+              notify(msg, 'error');
             }
           });
         }
@@ -8258,6 +8260,7 @@ export const POSProvider: React.FC<{
     return () => window.clearTimeout(timer);
   }, [
     clientServerConfig.mode,
+    standaloneBackOffice,
     firebaseUser?.uid,
     buildPublicStorefrontSnapshot,
     notify,
