@@ -392,6 +392,56 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CsRoom": {
+      "title": "CsRoom",
+      "description": "Ruang sinkronisasi Client-Server real-time antar perangkat kasir, waiter, dan dapur melalui Firestore (termasuk di Vercel).",
+      "type": "object",
+      "properties": {
+        "roomKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "senderClientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sharedState": {
+          "type": "object"
+        },
+        "peers": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "roomKey",
+        "roomCode",
+        "revision",
+        "senderClientId",
+        "sharedState",
+        "peers",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -422,6 +472,10 @@
     "/storefronts/{slug}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/StorefrontOrder" },
       "description": "Pesanan Order Online pelanggan (buat & lacak ID spesifik publik, kelola & list hanya owner)."
+    },
+    "/cs_rooms/{roomKey}": {
+      "schema": { "$ref": "#/entities/CsRoom" },
+      "description": "Ruang sinkronisasi Client-Server multi-perangkat (get/write butuh roomKey hash dari Kode Room + Kode Autentikasi, list dilarang)."
     }
   }
 }

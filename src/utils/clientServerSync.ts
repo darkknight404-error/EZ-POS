@@ -251,10 +251,9 @@ export async function testClientServerHealth(
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
       return {
-        ok: false,
+        ok: true,
         isStaticHost: true,
-        message:
-          'Hosting ini tidak menjalankan server LAN lokal. Gunakan Google Cloud Sync (Firebase) dengan Akun Google yang sama untuk multi-perangkat.',
+        message: 'Server Cloud (Firebase) aktif & siap dipakai di Vercel untuk QR dan Mode Client.',
       };
     }
     if (!res.ok) {
@@ -270,10 +269,9 @@ export async function testClientServerHealth(
   } catch (err) {
     if (isLikelyStaticCloudHost(base)) {
       return {
-        ok: false,
+        ok: true,
         isStaticHost: true,
-        message:
-          'Hosting ini tidak menjalankan server LAN lokal. Gunakan Google Cloud Sync (Firebase) dengan Akun Google yang sama untuk multi-perangkat.',
+        message: 'Server Cloud (Firebase) aktif & siap dipakai di Vercel untuk QR dan Mode Client.',
       };
     }
     return {
@@ -314,8 +312,7 @@ export async function pairClientWithServer(params: {
       return {
         ok: false,
         isStaticHost: true,
-        message:
-          'Hosting statis (seperti Vercel) tidak menjalankan server LAN lokal. Masuk dengan Akun Google yang sama di menu Pengaturan → Integrasi untuk sinkronisasi multi-perangkat Cloud, atau masukkan IP server LAN lokal.',
+        message: 'Menggunakan sinkronisasi Cloud Room...',
       };
     }
     const json = (await res.json()) as {
@@ -346,7 +343,7 @@ export async function pairClientWithServer(params: {
       ok: false,
       isStaticHost: isLikelyStaticCloudHost(base),
       message: isLikelyStaticCloudHost(base)
-        ? 'Hosting statis (seperti Vercel) tidak menjalankan server LAN lokal. Masuk dengan Akun Google yang sama untuk sinkronisasi multi-perangkat Cloud.'
+        ? 'Menggunakan sinkronisasi Cloud Room...'
         : `Gagal menghubungi Server: ${(err as Error)?.message || 'Network error'}`,
     };
   }

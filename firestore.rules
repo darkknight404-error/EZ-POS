@@ -628,5 +628,73 @@ service cloud.firestore {
           && ownsStorefront(slug);
       }
     }
+
+    // === Client-Server Multi-Device Relay Rooms (Vercel / Static Host) ===
+    function isValidCsRoom(data, roomKey) {
+      return data.roomKey is string
+        && data.roomKey == roomKey
+        && isValidId(data.roomKey)
+        && data.roomCode is string
+        && data.roomCode.size() >= 1
+        && data.roomCode.size() <= 64
+        && data.revision is int
+        && data.revision >= 0
+        && data.senderClientId is string
+        && data.senderClientId.size() >= 1
+        && data.senderClientId.size() <= 128
+        && data.sharedState is map
+        && data.sharedState.size() <= 40
+        && data.peers is map
+        && data.peers.size() <= 25
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /cs_rooms/{roomKey} {
+      // Akses membutuhkan roomKey hash SHA-256 dari (Kode Room + Kode Autentikasi). List dilarang.
+      allow get: if isValidId(roomKey);
+      allow list: if false;
+
+      allow create: if isValidId(roomKey)
+        && incoming().keys().hasAll([
+          'roomKey',
+          'roomCode',
+          'revision',
+          'senderClientId',
+          'sharedState',
+          'peers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'roomKey',
+          'roomCode',
+          'revision',
+          'senderClientId',
+          'sharedState',
+          'peers',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidCsRoom(incoming(), roomKey)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(roomKey)
+        && isValidCsRoom(incoming(), roomKey)
+        && incoming().roomKey == existing().roomKey
+        && incoming().roomCode == existing().roomCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'revision',
+          'senderClientId',
+          'sharedState',
+          'peers',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
   }
 }

@@ -137,6 +137,12 @@ import {
   toWebSocketUrl,
 } from '../utils/clientServerSync';
 import {
+  fetchCsRoomFirestore,
+  pairCsRoomFirestore,
+  publishCsRoomStateFirestore,
+  subscribeCsRoomFirestore,
+} from '../utils/csFirestoreSync';
+import {
   buildEscPosTenantTicket,
   dispatchFullReceiptToPrinterArea,
   groupOrderItemsByPrinterArea,
@@ -998,6 +1004,7 @@ export const POSProvider: React.FC<{
   const suppressNextCloudPushRef = useRef<boolean>(false);
   const flushCloudDiffRef = useRef<((uid: string, forceMeta?: boolean) => Promise<void>) | null>(null);
   const clientServerTransportRef = useRef<'ws' | 'cloud'>('ws');
+  const cloudCsPushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const markUserActivity = useCallback(() => {
     const now = Date.now();
@@ -1054,6 +1061,7 @@ export const POSProvider: React.FC<{
     let authRejected = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let cloudUnsubscribe: (() => void) | null = null;
 
     const activateCloudTransport = () => {
       if (disposed) return;
@@ -1066,34 +1074,116 @@ export const POSProvider: React.FC<{
         }
         wsRef.current = null;
       }
-      if (firebaseUser?.uid) {
-        const selfPeer: ClientServerPeer = {
+
+      const activeRole: 'server' | 'client' =
+        clientServerConfig.mode === 'server' ? 'server' : 'client';
+      const roomCode = normalizeRoomCode(clientServerConfig.roomCode);
+      const authCode = normalizeAuthCode(clientServerConfig.authCode);
+
+      setClientServerStatus((prev) => ({
+        ...prev,
+        connectionState: 'connecting',
+        error: null,
+        transport: 'cloud',
+      }));
+
+      const seedServerIfNeeded = () => {
+        if (activeRole !== 'server') return;
+        const shared = extractSharedOutletState(stateRef.current);
+        lastBroadcastJsonRef.current = JSON.stringify(shared);
+        void publishCsRoomStateFirestore({
+          roomCode,
+          authCode,
           clientId: clientIdRef.current,
-          deviceName: clientServerConfig.deviceName || 'Perangkat POS',
-          role: clientServerConfig.mode === 'server' ? 'server' : 'client',
-          connectedAt: new Date().toISOString(),
-        };
-        setClientServerStatus({
-          connectionState: cloudSyncStatus === 'error' ? 'error' : 'connected',
-          revision: cloudRevisionRef.current || 1,
-          lastSyncedAt: cloudLastSyncedAt || new Date().toISOString(),
-          peers: [selfPeer],
-          error: cloudSyncStatus === 'error' ? 'Sinkronisasi Cloud bermasalah. Coba sinkronkan ulang.' : null,
-          clientId: clientIdRef.current,
-          transport: 'cloud',
+          deviceName: clientServerConfig.deviceName || 'Kasir Utama',
+          role: 'server',
+          sharedState: shared as unknown as Record<string, unknown>,
+        }).then((pubRes) => {
+          if (disposed) return;
+          if (!pubRes.ok) {
+            setClientServerStatus((prev) => ({
+              ...prev,
+              connectionState: 'error',
+              error: pubRes.error || 'Gagal mengaktifkan room Cloud.',
+              transport: 'cloud',
+            }));
+            return;
+          }
+          setClientServerStatus((prev) => ({
+            ...prev,
+            connectionState: 'connected',
+            revision: pubRes.revision ?? prev.revision,
+            peers: pubRes.peers ?? prev.peers,
+            lastSyncedAt: new Date().toISOString(),
+            error: null,
+            transport: 'cloud',
+          }));
         });
-      } else {
-        setClientServerStatus({
-          connectionState: 'error',
-          revision: 0,
-          lastSyncedAt: null,
-          peers: [],
-          error:
-            'Hosting statis (seperti Vercel) tidak menjalankan server LAN lokal. Masuk dengan Akun Google yang sama di setiap perangkat untuk sinkronisasi multi-perangkat via Cloud.',
-          clientId: clientIdRef.current,
-          transport: 'cloud',
-        });
+      };
+
+      if (activeRole === 'server') {
+        seedServerIfNeeded();
       }
+
+      cloudUnsubscribe = subscribeCsRoomFirestore({
+        roomCode,
+        authCode,
+        onData: (snap) => {
+          if (disposed || clientServerModeRef.current === 'standalone') return;
+          const isSelfEcho = snap.senderClientId === clientIdRef.current;
+          const hasRemotePayload =
+            snap.sharedState && Object.keys(snap.sharedState).length > 0;
+          if (!isSelfEcho && hasRemotePayload) {
+            clientHasSyncedOnceRef.current = true;
+            setState((prev) => {
+              if (clientServerModeRef.current === 'standalone') return prev;
+              const next = mergeRemoteSharedState(
+                prev,
+                snap.sharedState as Partial<SharedOutletState>
+              );
+              if (clientServerModeRef.current === 'client' && !prev.accountSessionActive) {
+                next.accountSessionActive = true;
+              }
+              lastBroadcastJsonRef.current = JSON.stringify(extractSharedOutletState(next));
+              return next;
+            });
+          } else if (activeRole === 'client' && hasRemotePayload) {
+            clientHasSyncedOnceRef.current = true;
+          }
+          setClientServerStatus({
+            connectionState: 'connected',
+            revision: snap.revision,
+            peers: snap.peers,
+            lastSyncedAt: snap.updatedAtIso,
+            error: null,
+            clientId: clientIdRef.current,
+            transport: 'cloud',
+          });
+        },
+        onMissing: () => {
+          if (disposed) return;
+          if (activeRole === 'server') {
+            seedServerIfNeeded();
+          } else {
+            setClientServerStatus((prev) => ({
+              ...prev,
+              connectionState: 'error',
+              error:
+                'Room belum aktif. Pastikan kasir utama sudah mengaktifkan Mode Server dengan Kode Room & Kode Autentikasi yang sama.',
+              transport: 'cloud',
+            }));
+          }
+        },
+        onError: (err) => {
+          if (disposed) return;
+          setClientServerStatus((prev) => ({
+            ...prev,
+            connectionState: 'error',
+            error: err.message || 'Gagal terhubung ke Cloud Room.',
+            transport: 'cloud',
+          }));
+        },
+      });
     };
 
     const connectWs = (isReconnect = false) => {
@@ -1302,6 +1392,14 @@ export const POSProvider: React.FC<{
       disposed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (heartbeatTimer) clearInterval(heartbeatTimer);
+      if (cloudUnsubscribe) {
+        try {
+          cloudUnsubscribe();
+        } catch {
+          // ignore
+        }
+        cloudUnsubscribe = null;
+      }
       if (wsRef.current) {
         try {
           wsRef.current.close();
@@ -1317,20 +1415,39 @@ export const POSProvider: React.FC<{
     clientServerConfig.roomCode,
     clientServerConfig.authCode,
     clientServerConfig.deviceName,
-    firebaseUser?.uid,
-    cloudSyncStatus,
-    cloudLastSyncedAt,
   ]);
 
-  // Broadcast local shared-state changes to Server/Clients (guarded against remote echo loops & static Cloud hosts)
+  // Broadcast local shared-state changes to Server/Clients (WebSocket on LAN or Firestore /cs_rooms on Vercel)
   useEffect(() => {
     if (clientServerConfig.mode === 'standalone') return;
-    if (clientServerTransportRef.current === 'cloud') return;
-    if (isLikelyStaticCloudHost(clientServerConfig.serverUrl)) return;
     if (clientServerConfig.mode === 'client' && !clientHasSyncedOnceRef.current) return;
     if (sharedStateJson === lastBroadcastJsonRef.current) return;
-    lastBroadcastJsonRef.current = sharedStateJson;
 
+    const useCloudRelay =
+      clientServerTransportRef.current === 'cloud' ||
+      isLikelyStaticCloudHost(clientServerConfig.serverUrl);
+
+    if (useCloudRelay) {
+      if (cloudCsPushTimerRef.current) {
+        clearTimeout(cloudCsPushTimerRef.current);
+      }
+      cloudCsPushTimerRef.current = setTimeout(() => {
+        if (sharedStateJson === lastBroadcastJsonRef.current) return;
+        lastBroadcastJsonRef.current = sharedStateJson;
+        const payloadObj = JSON.parse(sharedStateJson) as Record<string, unknown>;
+        void publishCsRoomStateFirestore({
+          roomCode: clientServerConfig.roomCode,
+          authCode: clientServerConfig.authCode,
+          clientId: clientIdRef.current,
+          deviceName: clientServerConfig.deviceName || 'Perangkat POS',
+          role: clientServerConfig.mode === 'server' ? 'server' : 'client',
+          sharedState: payloadObj,
+        });
+      }, 450);
+      return;
+    }
+
+    lastBroadcastJsonRef.current = sharedStateJson;
     const payloadObj = JSON.parse(sharedStateJson) as Record<string, unknown>;
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -1358,6 +1475,7 @@ export const POSProvider: React.FC<{
     clientServerConfig.roomCode,
     clientServerConfig.serverUrl,
     clientServerConfig.authCode,
+    clientServerConfig.deviceName,
   ]);
 
   const notify = useCallback((text: string, type: ToastMessage['type'] = 'info') => {
@@ -7393,9 +7511,16 @@ export const POSProvider: React.FC<{
         _setActiveNav('pos');
         if (next.mode === 'server') {
           if (isLikelyStaticCloudHost(next.serverUrl) || clientServerTransportRef.current === 'cloud') {
-            if (firebaseUser?.uid && flushCloudDiffRef.current) {
-              void flushCloudDiffRef.current(firebaseUser.uid, true);
-            }
+            clientServerTransportRef.current = 'cloud';
+            const shared = extractSharedOutletState(localRestored);
+            void publishCsRoomStateFirestore({
+              roomCode: next.roomCode,
+              authCode: next.authCode,
+              clientId: clientIdRef.current,
+              deviceName: next.deviceName,
+              role: 'server',
+              sharedState: shared as unknown as Record<string, unknown>,
+            });
           } else {
             const shared = extractSharedOutletState(localRestored);
             void pushRoomStateHttp(
@@ -7410,9 +7535,17 @@ export const POSProvider: React.FC<{
         }
       } else if (next.mode === 'server') {
         if (isLikelyStaticCloudHost(next.serverUrl) || clientServerTransportRef.current === 'cloud') {
-          if (firebaseUser?.uid && flushCloudDiffRef.current) {
-            void flushCloudDiffRef.current(firebaseUser.uid, true);
-          }
+          clientServerTransportRef.current = 'cloud';
+          const shared = extractSharedOutletState(stateRef.current);
+          lastBroadcastJsonRef.current = JSON.stringify(shared);
+          void publishCsRoomStateFirestore({
+            roomCode: next.roomCode,
+            authCode: next.authCode,
+            clientId: clientIdRef.current,
+            deviceName: next.deviceName,
+            role: 'server',
+            sharedState: shared as unknown as Record<string, unknown>,
+          });
         } else {
           const shared = extractSharedOutletState(stateRef.current);
           lastBroadcastJsonRef.current = JSON.stringify(shared);
@@ -7429,7 +7562,7 @@ export const POSProvider: React.FC<{
 
       notify('Konfigurasi Client-Server diperbarui.', 'info');
     },
-    [clientServerConfig, firebaseUser?.uid, notify]
+    [clientServerConfig, notify]
   );
 
   const connectAsClient = useCallback(
@@ -7441,11 +7574,45 @@ export const POSProvider: React.FC<{
     }): Promise<{ ok: boolean; message: string }> => {
       const targetUrl = normalizeServerHttpUrl(params.serverUrl);
       const auth = normalizeAuthCode(params.authCode);
-      const res = await pairClientWithServer({
-        serverUrl: targetUrl,
-        roomCode: params.roomCode,
-        authCode: auth,
-      });
+      const room = normalizeRoomCode(params.roomCode || 'EZPOS-01');
+      const devName = params.deviceName?.trim() || 'Perangkat Kasir Client';
+
+      let useCloudRelay = isLikelyStaticCloudHost(targetUrl);
+      let res: {
+        ok: boolean;
+        message: string;
+        roomCode?: string;
+        revision?: number;
+        sharedState?: unknown;
+        peers?: ClientServerPeer[];
+        isStaticHost?: boolean;
+      };
+
+      if (useCloudRelay) {
+        res = await pairCsRoomFirestore({
+          roomCode: room,
+          authCode: auth,
+          clientId: clientIdRef.current,
+          deviceName: devName,
+        });
+      } else {
+        res = await pairClientWithServer({
+          serverUrl: targetUrl,
+          roomCode: room,
+          authCode: auth,
+          deviceName: devName,
+        });
+        if (!res.ok && res.isStaticHost) {
+          useCloudRelay = true;
+          res = await pairCsRoomFirestore({
+            roomCode: room,
+            authCode: auth,
+            clientId: clientIdRef.current,
+            deviceName: devName,
+          });
+        }
+      }
+
       if (!res.ok) {
         return {
           ok: false,
@@ -7453,9 +7620,10 @@ export const POSProvider: React.FC<{
         };
       }
 
-      const resolvedRoom = res.roomCode || normalizeRoomCode(params.roomCode || 'EZPOS-01');
+      const resolvedRoom = res.roomCode || room;
       const baseClientCache = loadPersistedStateFromStorage(CLIENT_CACHE_STORAGE_KEY, false);
       clientServerModeRef.current = 'client';
+      clientServerTransportRef.current = useCloudRelay ? 'cloud' : 'ws';
       clientHasSyncedOnceRef.current = Boolean(res.sharedState);
 
       if (res.sharedState) {
@@ -7481,18 +7649,23 @@ export const POSProvider: React.FC<{
         serverUrl: targetUrl,
         roomCode: resolvedRoom,
         authCode: auth,
-        deviceName: params.deviceName?.trim() || 'Perangkat Kasir Client',
+        deviceName: devName,
       };
       saveClientServerConfig(nextCfg);
       setClientServerConfig(nextCfg);
       setClientServerStatus((prev) => ({
         ...prev,
+        connectionState: 'connected',
         revision: res.revision ?? prev.revision,
         peers: res.peers ?? prev.peers,
         lastSyncedAt: new Date().toISOString(),
         error: null,
+        transport: useCloudRelay ? 'cloud' : 'ws',
       }));
-      notify(`Terhubung ke Server Room ${resolvedRoom}!`, 'success');
+      notify(
+        `Terhubung ke Server Room ${resolvedRoom}${useCloudRelay ? ' (Cloud)' : ''}!`,
+        'success'
+      );
       return {
         ok: true,
         message: `Berhasil terhubung ke Server Room ${resolvedRoom}.`,
@@ -7531,16 +7704,31 @@ export const POSProvider: React.FC<{
       clientServerTransportRef.current === 'cloud' ||
       isLikelyStaticCloudHost(clientServerConfig.serverUrl)
     ) {
-      if (!firebaseUser?.uid) {
-        notify('Masuk dengan Akun Google terlebih dahulu untuk sinkronisasi Cloud.', 'info');
-        return;
-      }
-      cloudReadyForWritesRef.current = true;
-      if (flushCloudDiffRef.current) {
-        void flushCloudDiffRef.current(firebaseUser.uid, true).then(() => {
-          notify('Seluruh data outlet disinkronkan via Google Cloud.', 'success');
-        });
-      }
+      const shared = extractSharedOutletState(stateRef.current);
+      lastBroadcastJsonRef.current = JSON.stringify(shared);
+      void publishCsRoomStateFirestore({
+        roomCode: clientServerConfig.roomCode,
+        authCode: clientServerConfig.authCode,
+        clientId: clientIdRef.current,
+        deviceName: clientServerConfig.deviceName || 'Perangkat POS',
+        role: clientServerConfig.mode === 'server' ? 'server' : 'client',
+        sharedState: shared as unknown as Record<string, unknown>,
+      }).then((res) => {
+        if (!res.ok) {
+          notify(res.error || 'Gagal mengirim data ke Server Cloud.', 'error');
+          return;
+        }
+        setClientServerStatus((prev) => ({
+          ...prev,
+          connectionState: 'connected',
+          revision: res.revision ?? prev.revision,
+          peers: res.peers ?? prev.peers,
+          lastSyncedAt: new Date().toISOString(),
+          error: null,
+          transport: 'cloud',
+        }));
+        notify('Seluruh data outlet berhasil dikirim ke Server Cloud!', 'success');
+      });
       return;
     }
     const ws = wsRef.current;
@@ -7559,7 +7747,14 @@ export const POSProvider: React.FC<{
       })
     );
     notify('Seluruh data outlet dikirim ke Server.', 'success');
-  }, [clientServerConfig.mode, clientServerConfig.roomCode, clientServerConfig.serverUrl, firebaseUser?.uid, notify]);
+  }, [
+    clientServerConfig.mode,
+    clientServerConfig.roomCode,
+    clientServerConfig.authCode,
+    clientServerConfig.deviceName,
+    clientServerConfig.serverUrl,
+    notify,
+  ]);
 
   const pullStateFromServer = useCallback(async () => {
     if (clientServerConfig.mode === 'standalone') return;
@@ -7567,15 +7762,34 @@ export const POSProvider: React.FC<{
       clientServerTransportRef.current === 'cloud' ||
       isLikelyStaticCloudHost(clientServerConfig.serverUrl)
     ) {
-      if (!firebaseUser?.uid) {
-        notify('Masuk dengan Akun Google terlebih dahulu untuk sinkronisasi Cloud.', 'info');
+      const res = await fetchCsRoomFirestore({
+        roomCode: clientServerConfig.roomCode,
+        authCode: clientServerConfig.authCode,
+      });
+      if (!res.ok) {
+        notify(res.message || 'Gagal menarik data dari Server Cloud.', 'error');
         return;
       }
-      cloudReadyForWritesRef.current = true;
-      if (flushCloudDiffRef.current) {
-        await flushCloudDiffRef.current(firebaseUser.uid, true);
+      if (!res.sharedState) {
+        notify('Data outlet di Server Cloud masih kosong.', 'info');
+        return;
       }
-      notify('Data outlet tersinkronisasi real-time via Google Cloud.', 'success');
+      clientHasSyncedOnceRef.current = true;
+      setState((prev) => {
+        const next = mergeRemoteSharedState(prev, res.sharedState as Partial<SharedOutletState>);
+        lastBroadcastJsonRef.current = JSON.stringify(extractSharedOutletState(next));
+        return next;
+      });
+      setClientServerStatus((prev) => ({
+        ...prev,
+        connectionState: 'connected',
+        revision: res.revision ?? prev.revision,
+        peers: res.peers ?? prev.peers,
+        lastSyncedAt: new Date().toISOString(),
+        error: null,
+        transport: 'cloud',
+      }));
+      notify('Data terbaru berhasil disinkronkan dari Server Cloud.', 'success');
       return;
     }
     const res = await fetchServerRoomSnapshot(
