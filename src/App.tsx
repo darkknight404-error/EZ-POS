@@ -26,7 +26,7 @@ import { ReceiptModal } from './components/ReceiptModal';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { ShiftView } from './components/ShiftView';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, SidebarShowButton } from './components/Sidebar';
 import { SpkProduksiView } from './components/SpkProduksiView';
 import { PercetakanLogoMark } from './components/PercetakanLogoMark';
 import { POSProvider, usePOS } from './context/POSContext';
@@ -541,6 +541,7 @@ const POSShell: React.FC = () => {
             {/* Top Bar Header */}
             <header className="h-10 bg-white/95 border-b border-blue-200/60 shadow-2xs px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
+                <SidebarShowButton />
                 {state.settings.outletLogo && state.settings.showLogoInApp !== false ? (
                   <div className="w-6 h-6 rounded-md bg-white border border-blue-200/70 flex items-center justify-center overflow-hidden p-0.5 shrink-0">
                     <img
