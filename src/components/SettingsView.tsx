@@ -417,24 +417,78 @@ export const SettingsView: React.FC = () => {
     e.target.value = '';
   };
 
-  const tabs: Array<{
-    id: SettingsTab;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
+  const tabGroups: Array<{
+    groupLabel: string;
+    items: Array<{
+      id: SettingsTab;
+      label: string;
+      subtitle: string;
+      icon: React.ComponentType<{ className?: string }>;
+    }>;
   }> = [
-    { id: 'outlet', label: 'Umum & Outlet', icon: Store },
-    { id: 'operational', label: 'Order, Shift & Struk', icon: SlidersHorizontal },
-    ...(isFnb ? [{ id: 'tables' as SettingsTab, label: 'Meja & Area', icon: Armchair }] : []),
     {
-      id: 'printer',
-      label: supportsPrinterAreas ? 'Printer & Area Tenant' : 'Printer Struk',
-      icon: Printer,
+      groupLabel: 'Operasional',
+      items: [
+        { id: 'outlet', label: 'Umum & Outlet', subtitle: 'Profil toko & pajak', icon: Store },
+        {
+          id: 'operational',
+          label: 'Order, Shift & Struk',
+          subtitle: 'Aturan transaksi & cetak',
+          icon: SlidersHorizontal,
+        },
+        ...(isFnb
+          ? [
+              {
+                id: 'tables' as SettingsTab,
+                label: 'Meja & Area',
+                subtitle: 'Denah & QR meja',
+                icon: Armchair,
+              },
+            ]
+          : []),
+      ],
     },
-    { id: 'scanner', label: 'Scanner Barcode', icon: ScanBarcode },
-    { id: 'network', label: 'Client-Server (Multi-Perangkat)', icon: Network },
-    { id: 'dual_display', label: 'Dual Display', icon: Monitor },
-    { id: 'integrations', label: 'Google Sheets & Backup', icon: Database },
-    { id: 'account', label: 'Akun', icon: UserCheck },
+    {
+      groupLabel: 'Perangkat & Koneksi',
+      items: [
+        {
+          id: 'printer',
+          label: supportsPrinterAreas ? 'Printer & Tenant' : 'Printer Struk',
+          subtitle: 'Thermal & pembagian area',
+          icon: Printer,
+        },
+        {
+          id: 'scanner',
+          label: 'Scanner Barcode',
+          subtitle: 'USB / Bluetooth scanner',
+          icon: ScanBarcode,
+        },
+        {
+          id: 'network',
+          label: 'Client-Server',
+          subtitle: 'Multi-perangkat real-time',
+          icon: Network,
+        },
+        {
+          id: 'dual_display',
+          label: 'Dual Display',
+          subtitle: 'Layar pelanggan',
+          icon: Monitor,
+        },
+      ],
+    },
+    {
+      groupLabel: 'Data & Akun',
+      items: [
+        {
+          id: 'integrations',
+          label: 'Sheets & Backup',
+          subtitle: 'Export, import & reset',
+          icon: Database,
+        },
+        { id: 'account', label: 'Akun', subtitle: 'Profil & akses login', icon: UserCheck },
+      ],
+    },
   ];
 
   const handleToggleTablesEnabled = (enabled: boolean) => {
@@ -482,7 +536,7 @@ export const SettingsView: React.FC = () => {
 
   return (
     <div className="flex-1 h-full overflow-y-auto pos-scroll bg-transparent p-4 sm:p-6">
-      <form onSubmit={handleSave} className="max-w-6xl mx-auto space-y-5">
+      <form onSubmit={handleSave} className="max-w-7xl mx-auto space-y-5">
         {/* Clean Header Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -515,29 +569,92 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="bg-white/88 rounded-2xl border border-white/90 ring-1 ring-blue-200/45 shadow-sm p-1.5 flex items-center gap-1.5 overflow-x-auto pos-scroll">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors min-h-[42px] ${
-                  active
-                    ? 'bg-[#1d5bd6] text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+        {/* Mobile Category Dropdown (< lg) */}
+        <div className="lg:hidden bg-white/95 rounded-2xl border border-white/90 ring-1 ring-blue-200/45 shadow-sm p-2.5">
+          <label className="sr-only" htmlFor="settings-tab-select">
+            Pilih Bagian Pengaturan
+          </label>
+          <select
+            id="settings-tab-select"
+            value={activeTab}
+            onChange={(e) => setActiveTab(e.target.value as SettingsTab)}
+            className="w-full rounded-xl bg-blue-50/60 border border-blue-200/70 px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-[#1d5bd6]"
+          >
+            {tabGroups.map((group) => (
+              <optgroup key={group.groupLabel} label={group.groupLabel}>
+                {group.items.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label} — {t.subtitle}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
         </div>
 
+        {/* Main 2-Column Settings Body: Vertical Nav Sidebar + Right Content */}
+        <div className="flex flex-col lg:flex-row gap-5 items-start">
+          {/* Desktop Left Grouped Vertical Navigation */}
+          <aside className="hidden lg:block w-64 shrink-0 sticky top-0">
+            <nav
+              aria-label="Menu Pengaturan"
+              className="bg-white/95 rounded-2xl border border-white/90 ring-1 ring-blue-200/45 shadow-sm p-3 space-y-4"
+            >
+              {tabGroups.map((group, groupIdx) => (
+                <div
+                  key={group.groupLabel}
+                  className={groupIdx > 0 ? 'pt-3 border-t border-slate-100' : ''}
+                >
+                  <p className="px-3 mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    {group.groupLabel}
+                  </p>
+                  <div className="space-y-1">
+                    {group.items.map((t) => {
+                      const Icon = t.icon;
+                      const active = activeTab === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setActiveTab(t.id)}
+                          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${
+                            active
+                              ? 'bg-[#1d5bd6] text-white shadow-xs'
+                              : 'text-slate-700 hover:bg-blue-50/80 hover:text-slate-900'
+                          }`}
+                        >
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              active ? 'text-white' : 'text-slate-400'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <p
+                              className={`text-xs font-bold leading-tight truncate ${
+                                active ? 'text-white' : 'text-slate-800'
+                              }`}
+                            >
+                              {t.label}
+                            </p>
+                            <p
+                              className={`text-[10px] leading-tight truncate mt-0.5 ${
+                                active ? 'text-blue-100' : 'text-slate-400'
+                              }`}
+                            >
+                              {t.subtitle}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </nav>
+          </aside>
+
+          {/* Right Active Setting Content Area */}
+          <div className="flex-1 min-w-0 w-full">
         {/* TAB 1: UMUM & OUTLET */}
         {activeTab === 'outlet' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -3356,6 +3473,8 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
         )}
+          </div>
+        </div>
       </form>
     </div>
   );
