@@ -150,11 +150,12 @@ export async function printRawViaUsb(
   bytes: Uint8Array,
   usbDeviceId?: string,
   disconnectAfterPrint = false
-): Promise<{ ok: boolean; message: string; deviceName?: string }> {
+): Promise<{ ok: boolean; message: string; deviceName?: string; noPrinterConnected?: boolean }> {
   const nav = navigator as NavigatorWithUsb;
   if (!nav.usb) {
     return {
       ok: false,
+      noPrinterConnected: true,
       message: 'WebUSB tidak didukung pada browser perangkat ini.',
     };
   }
@@ -172,8 +173,9 @@ export async function printRawViaUsb(
   if (!target) {
     return {
       ok: false,
+      noPrinterConnected: true,
       message:
-        'Printer USB belum terdeteksi atau belum diberi izin. Colokkan kabel USB lalu klik "Deteksi / Pilih USB" di Setting > Printer.',
+        'Printer USB belum terdeteksi atau belum diberi izin. Colokkan kabel USB lalu klik "Deteksi / Pilih USB" di Pengaturan Printer.',
     };
   }
 

@@ -104,8 +104,8 @@ export const ShiftReportModal: React.FC<ShiftReportModalProps> = ({
         }
       );
       const res = await dispatchBytesToSlot(mainSlot, bytes, 'Laporan Shift');
-      notify(res.message, res.ok ? 'success' : 'error');
-      if (!res.ok) {
+      notify(res.message, res.ok ? 'success' : res.noPrinterConnected ? 'info' : 'error');
+      if (!res.ok && !res.noPrinterConnected) {
         triggerPrinterAlert(res.message);
       }
     } finally {

@@ -147,28 +147,55 @@ export function resolvePrinterSlotConfig(
     usbDeviceName: base?.usbDeviceName,
     disconnectAfterPrint: Boolean(base?.disconnectAfterPrint),
     copyCount: Math.max(1, Math.round(base?.copyCount || 1)),
+    feedLines: base?.feedLines,
     autoCut: Boolean(base?.autoCut),
     autoPrintOnOrder: Boolean(base?.autoPrintOnOrder),
   };
+}
+
+function insertFeedLines(bytes: Uint8Array, feedLines?: number): Uint8Array {
+  const count = Math.max(0, Math.min(10, Math.round(feedLines || 0)));
+  if (count <= 0) return bytes;
+  const feed = new Uint8Array(count).fill(0x0a);
+  // Insert right before trailing GS V auto-cut command if present
+  const len = bytes.length;
+  const hasCut4 = len >= 4 && bytes[len - 4] === 0x1d && bytes[len - 3] === 0x56;
+  const hasCut3 = !hasCut4 && len >= 3 && bytes[len - 3] === 0x1d && bytes[len - 2] === 0x56;
+  const cutIdx = hasCut4 ? len - 4 : hasCut3 ? len - 3 : len;
+  const out = new Uint8Array(len + feed.length);
+  out.set(bytes.subarray(0, cutIdx), 0);
+  out.set(feed, cutIdx);
+  if (cutIdx < len) {
+    out.set(bytes.subarray(cutIdx), cutIdx + feed.length);
+  }
+  return out;
 }
 
 export async function dispatchBytesToSlot(
   slot: PrinterSlotConfig,
   bytes: Uint8Array,
   roleLabel: string
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
   const copies = Math.max(1, Math.min(10, Math.round(slot.copyCount || 1)));
   const disconnectAfter = Boolean(slot.disconnectAfterPrint);
+  const payload =
+    slot.printerType === 'thermal' && (slot.feedLines || 0) > 0
+      ? insertFeedLines(bytes, slot.feedLines)
+      : bytes;
 
   if (isUsbModule(slot.printerModule)) {
     for (let c = 0; c < copies; c++) {
       const res = await printRawViaUsb(
-        bytes,
+        payload,
         slot.usbDeviceId,
         c === copies - 1 ? disconnectAfter : false
       );
       if (!res.ok) {
-        return { ok: false, message: `[${roleLabel}] ${res.message}` };
+        return {
+          ok: false,
+          noPrinterConnected: res.noPrinterConnected,
+          message: `[${roleLabel}] ${res.message}`,
+        };
       }
     }
     return {
@@ -197,15 +224,20 @@ export async function dispatchBytesToSlot(
       autoPrintOnOrder: Boolean(slot.autoPrintOnOrder),
       disconnectAfterPrint: disconnectAfter,
       copyCount: copies,
+      feedLines: slot.feedLines,
       active: true,
       defaultCategories: [],
     };
     let lastMsg = '';
     for (let c = 0; c < copies; c++) {
-      const res = await sendBytesViaNetwork(netArea, bytes);
+      const res = await sendBytesViaNetwork(netArea, payload);
       lastMsg = res.statusMessage;
       if (res.status === 'failed') {
-        return { ok: false, message: res.statusMessage };
+        return {
+          ok: false,
+          noPrinterConnected: res.noPrinterConnected,
+          message: res.statusMessage,
+        };
       }
     }
     return {
@@ -215,7 +247,7 @@ export async function dispatchBytesToSlot(
   }
 
   // Bluetooth General or Bluetooth General L
-  const btRes = await printRawViaBluetooth(bytes, slot.bluetoothDeviceId, {
+  const btRes = await printRawViaBluetooth(payload, slot.bluetoothDeviceId, {
     disconnectAfterPrint: disconnectAfter,
     largeMode: slot.printerModule === 'bluetooth_general_l',
     copyCount: copies,
@@ -223,6 +255,7 @@ export async function dispatchBytesToSlot(
   if (!btRes.ok) {
     return {
       ok: false,
+      noPrinterConnected: btRes.noPrinterConnected,
       message: formatBluetoothPrinterError(
         roleLabel,
         btRes.message,
@@ -239,7 +272,7 @@ export async function dispatchOrderToMainSlot(
   settings: POSSettings,
   printerAreas: PrinterArea[],
   isPreBill = false
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
   const slot = resolvePrinterSlotConfig(settings, 'main', printerAreas);
   const btPrefs = getBluetoothPrefs();
   const bytes =
@@ -262,7 +295,7 @@ export async function dispatchOrderToMainSlot(
 export async function dispatchOrderToLabelSlot(
   order: Order,
   settings: POSSettings
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
   const slot = resolvePrinterSlotConfig(settings, 'label');
   const bytes = buildLabelStickerBytes(order, settings, {
     labelSize: slot.labelSize || '40x30mm',
@@ -277,7 +310,7 @@ export async function testSlotPrinter(
   slot: PrinterSlotConfig,
   settings: POSSettings,
   roleLabel: string
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
   const btPrefs = getBluetoothPrefs();
   let bytes: Uint8Array;
   if (slot.printerType === 'label') {

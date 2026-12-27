@@ -213,7 +213,7 @@ export async function printRawViaBluetooth(
     largeMode?: boolean;
     copyCount?: number;
   }
-): Promise<{ ok: boolean; message: string; deviceName?: string }> {
+): Promise<{ ok: boolean; message: string; deviceName?: string; noPrinterConnected?: boolean }> {
   const target = deviceId
     ? deviceRegistry.get(deviceId)
     : (defaultBtDeviceId ? deviceRegistry.get(defaultBtDeviceId) : undefined) ||
@@ -222,10 +222,13 @@ export async function printRawViaBluetooth(
   if (!target) {
     return {
       ok: false,
+      noPrinterConnected: true,
       message: 'Printer Bluetooth belum terhubung atau tidak ditemukan.',
       deviceName: getBluetoothDeviceLabel(deviceId),
     };
   }
+
+  const wasConnected = Boolean(target.connected || target.device.gatt?.connected);
 
   globalPrinting = true;
   globalError = '';
@@ -273,7 +276,12 @@ export async function printRawViaBluetooth(
     globalError = msg;
     globalPrinting = false;
     notifyRegistryListeners();
-    return { ok: false, message: msg, deviceName: target.name };
+    return {
+      ok: false,
+      noPrinterConnected: !wasConnected,
+      message: msg,
+      deviceName: target.name,
+    };
   }
 }
 

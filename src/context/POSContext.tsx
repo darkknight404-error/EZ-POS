@@ -3377,6 +3377,9 @@ export const POSProvider: React.FC<{
               items,
             };
             const res = await sendJobToTenantPrinter(printer, baseJob, state.settings);
+            if (res.status === 'failed' && res.noPrinterConnected) {
+              continue;
+            }
             if (res.status === 'failed') {
               notify(res.statusMessage, 'error');
               triggerPrinterAlert(res.statusMessage);
@@ -3434,6 +3437,9 @@ export const POSProvider: React.FC<{
               items: combinedItems,
             };
             const res = await sendJobToTenantPrinter(coArea, coJobBase, state.settings);
+            if (res.status === 'failed' && res.noPrinterConnected) {
+              continue;
+            }
             if (res.status === 'failed') {
               notify(res.statusMessage, 'error');
               triggerPrinterAlert(res.statusMessage);
@@ -3494,27 +3500,46 @@ export const POSProvider: React.FC<{
               : 'Bluetooth Kasir';
 
             const coRes = await dispatchBytesToSlot(coSlot, coBytes, 'Captain Order (CO)');
-            createdJobs.push({
-              id: uid('tpj'),
-              createdAt: new Date().toISOString(),
-              orderNumber: order.orderNumber,
-              orderType: order.orderType,
-              tableName: order.tableName,
-              customerName: order.customerName?.trim() || '-',
-              cashierName: order.cashierName || currentUser?.name || 'Kasir',
-              printerAreaId: 'co_kasir_slot',
-              printerName: 'Captain Order (CO)',
-              tenantName: 'CHECKER (CO)',
-              connectionType: coConnType,
-              targetEndpoint: coEndpoint,
-              paperSize: coSlot.paperSize || btPrefs.paperSize,
-              items: combinedItems,
-              status: coRes.ok ? 'sent' : 'failed',
-              statusMessage: coRes.message,
-            });
-            if (!coRes.ok) {
+            if (!coRes.ok && !coRes.noPrinterConnected) {
+              createdJobs.push({
+                id: uid('tpj'),
+                createdAt: new Date().toISOString(),
+                orderNumber: order.orderNumber,
+                orderType: order.orderType,
+                tableName: order.tableName,
+                customerName: order.customerName?.trim() || '-',
+                cashierName: order.cashierName || currentUser?.name || 'Kasir',
+                printerAreaId: 'co_kasir_slot',
+                printerName: 'Captain Order (CO)',
+                tenantName: 'CHECKER (CO)',
+                connectionType: coConnType,
+                targetEndpoint: coEndpoint,
+                paperSize: coSlot.paperSize || btPrefs.paperSize,
+                items: combinedItems,
+                status: 'failed',
+                statusMessage: coRes.message,
+              });
               notify(coRes.message, 'error');
               triggerPrinterAlert(coRes.message);
+            } else if (coRes.ok) {
+              createdJobs.push({
+                id: uid('tpj'),
+                createdAt: new Date().toISOString(),
+                orderNumber: order.orderNumber,
+                orderType: order.orderType,
+                tableName: order.tableName,
+                customerName: order.customerName?.trim() || '-',
+                cashierName: order.cashierName || currentUser?.name || 'Kasir',
+                printerAreaId: 'co_kasir_slot',
+                printerName: 'Captain Order (CO)',
+                tenantName: 'CHECKER (CO)',
+                connectionType: coConnType,
+                targetEndpoint: coEndpoint,
+                paperSize: coSlot.paperSize || btPrefs.paperSize,
+                items: combinedItems,
+                status: 'sent',
+                statusMessage: coRes.message,
+              });
             }
           }
         }
@@ -3536,31 +3561,33 @@ export const POSProvider: React.FC<{
               ? ('WiFi' as const)
               : ('LAN' as const)
             : ('Bluetooth' as const);
-          createdJobs.push({
-            id: uid('tpj'),
-            createdAt: new Date().toISOString(),
-            orderNumber: order.orderNumber,
-            orderType: order.orderType,
-            tableName: order.tableName,
-            customerName: order.customerName?.trim() || '-',
-            cashierName: order.cashierName || currentUser?.name || 'Kasir',
-            printerAreaId: 'label_slot',
-            printerName: 'Printer Label',
-            tenantName: 'LABEL MENU',
-            connectionType: lblConnType,
-            targetEndpoint: isNetworkModule(labelSlot.printerModule)
-              ? `${labelSlot.ipAddress || '-'}:${labelSlot.port || 9100}`
-              : isUsbModule(labelSlot.printerModule)
-              ? `USB: ${labelSlot.usbDeviceName || 'Auto USB'}`
-              : labelSlot.bluetoothDeviceName || 'Bluetooth Label',
-            paperSize: labelSlot.paperSize || '58mm',
-            items: labelItems,
-            status: lblRes.ok ? 'sent' : 'failed',
-            statusMessage: lblRes.message,
-          });
-          if (!lblRes.ok) {
-            notify(lblRes.message, 'error');
-            triggerPrinterAlert(lblRes.message);
+          if (lblRes.ok || !lblRes.noPrinterConnected) {
+            createdJobs.push({
+              id: uid('tpj'),
+              createdAt: new Date().toISOString(),
+              orderNumber: order.orderNumber,
+              orderType: order.orderType,
+              tableName: order.tableName,
+              customerName: order.customerName?.trim() || '-',
+              cashierName: order.cashierName || currentUser?.name || 'Kasir',
+              printerAreaId: 'label_slot',
+              printerName: 'Printer Label',
+              tenantName: 'LABEL MENU',
+              connectionType: lblConnType,
+              targetEndpoint: isNetworkModule(labelSlot.printerModule)
+                ? `${labelSlot.ipAddress || '-'}:${labelSlot.port || 9100}`
+                : isUsbModule(labelSlot.printerModule)
+                ? `USB: ${labelSlot.usbDeviceName || 'Auto USB'}`
+                : labelSlot.bluetoothDeviceName || 'Bluetooth Label',
+              paperSize: labelSlot.paperSize || '58mm',
+              items: labelItems,
+              status: lblRes.ok ? 'sent' : 'failed',
+              statusMessage: lblRes.message,
+            });
+            if (!lblRes.ok) {
+              notify(lblRes.message, 'error');
+              triggerPrinterAlert(lblRes.message);
+            }
           }
         }
 
@@ -3693,7 +3720,7 @@ export const POSProvider: React.FC<{
       );
       for (const area of billAreas) {
         void dispatchFullReceiptToPrinterArea(area, order, state.settings, true).then((res) => {
-          if (!res.ok) {
+          if (!res.ok && !res.noPrinterConnected) {
             notify(res.message, 'error');
             triggerPrinterAlert(res.message);
           }
@@ -3701,7 +3728,7 @@ export const POSProvider: React.FC<{
       }
       if (billAreas.length === 0 || Boolean(state.settings.mainPrinterConfig)) {
         void dispatchOrderToMainSlot(order, state.settings, state.printerAreas, true).then((res) => {
-          if (!res.ok) {
+          if (!res.ok && !res.noPrinterConnected) {
             notify(res.message, 'error');
             triggerPrinterAlert(res.message);
           }
@@ -4442,7 +4469,7 @@ export const POSProvider: React.FC<{
         for (const area of mainAreas) {
           void dispatchFullReceiptToPrinterArea(area, paidOrder, state.settings, false).then(
             (res) => {
-              if (!res.ok) {
+              if (!res.ok && !res.noPrinterConnected) {
                 notify(res.message, 'error');
                 triggerPrinterAlert(res.message);
               }
@@ -4452,7 +4479,7 @@ export const POSProvider: React.FC<{
         if (mainAreas.length === 0 || Boolean(state.settings.mainPrinterConfig)) {
           void dispatchOrderToMainSlot(paidOrder, state.settings, state.printerAreas, false).then(
             (res) => {
-              if (!res.ok) {
+              if (!res.ok && !res.noPrinterConnected) {
                 notify(res.message, 'error');
                 triggerPrinterAlert(res.message);
               }
@@ -7467,8 +7494,10 @@ export const POSProvider: React.FC<{
           ),
         }));
         if (!res.ok) {
-          notify(res.message, 'error');
-          triggerPrinterAlert(res.message);
+          notify(res.message, res.noPrinterConnected ? 'info' : 'error');
+          if (!res.noPrinterConnected) {
+            triggerPrinterAlert(res.message);
+          }
         }
         return;
       }
@@ -7511,8 +7540,10 @@ export const POSProvider: React.FC<{
           ),
         }));
         if (!res.ok) {
-          notify(res.message, 'error');
-          triggerPrinterAlert(res.message);
+          notify(res.message, res.noPrinterConnected ? 'info' : 'error');
+          if (!res.noPrinterConnected) {
+            triggerPrinterAlert(res.message);
+          }
         }
         return;
       }
@@ -7531,8 +7562,10 @@ export const POSProvider: React.FC<{
         ),
       }));
       if (res.status === 'failed') {
-        notify(res.statusMessage, 'error');
-        triggerPrinterAlert(res.statusMessage);
+        notify(res.statusMessage, res.noPrinterConnected ? 'info' : 'error');
+        if (!res.noPrinterConnected) {
+          triggerPrinterAlert(res.statusMessage);
+        }
       }
     },
     [state.tenantPrintJobs, state.printerAreas, state.settings, notify, triggerPrinterAlert]

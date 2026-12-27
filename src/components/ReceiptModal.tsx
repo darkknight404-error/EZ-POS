@@ -108,7 +108,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     const activeMode = overrideMode || viewMode;
     setPrintingMain(true);
     try {
-      let res: { ok: boolean; message: string };
+      let res: { ok: boolean; message: string; noPrinterConnected?: boolean };
       if (activeMode === 'spk') {
         const btPrefs = getBluetoothPrefs();
         const bytes = buildEscPosSpkTicket(order, state.settings, mainSlot.paperSize, {
@@ -146,10 +146,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       } else {
         res = await dispatchOrderToMainSlot(order, state.settings, state.printerAreas, isPreBill);
       }
-      notify(res.message, res.ok ? 'success' : 'error');
+      notify(res.message, res.ok ? 'success' : res.noPrinterConnected ? 'info' : 'error');
       if (res.ok) {
         setHasPrinted(true);
-      } else {
+      } else if (!res.noPrinterConnected) {
         triggerPrinterAlert(res.message);
       }
     } finally {

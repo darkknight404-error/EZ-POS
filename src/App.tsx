@@ -489,7 +489,7 @@ const POSShell: React.FC = () => {
                   for (const area of billAreas) {
                     void dispatchFullReceiptToPrinterArea(area, ord, state.settings, true).then(
                       (res) => {
-                        if (!res.ok) {
+                        if (!res.ok && !res.noPrinterConnected) {
                           notify(res.message, 'error');
                           triggerPrinterAlert(res.message);
                         }
@@ -499,7 +499,7 @@ const POSShell: React.FC = () => {
                   if (billAreas.length === 0 || Boolean(state.settings.mainPrinterConfig)) {
                     void dispatchOrderToMainSlot(ord, state.settings, state.printerAreas, true).then(
                       (res) => {
-                        if (!res.ok) {
+                        if (!res.ok && !res.noPrinterConnected) {
                           notify(res.message, 'error');
                           triggerPrinterAlert(res.message);
                         }

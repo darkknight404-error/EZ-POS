@@ -78,10 +78,8 @@ import {
   getKdsRoomCode,
   getKdsStations,
 } from '../utils/kdsSync';
-import { isNetworkModule, resolvePrinterSlotConfig } from '../utils/printerDispatcher';
 import { APP_VERSION } from '../utils/version';
-import { PrinterAreasManager } from './PrinterAreasManager';
-import { PrinterSlotCard } from './PrinterSlotCard';
+import { PrinterSettingsPanel } from './PrinterSettingsPanel';
 import { QRCodeSVG } from './QRCodeSVG';
 
 type SettingsTab =
@@ -1693,76 +1691,8 @@ export const SettingsView: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 3: PRINTER (MAIN -> CAPTAIN ORDER -> LABEL -> PRINTER AREA) */}
-        {activeTab === 'printer' && (() => {
-          const mainSlot = resolvePrinterSlotConfig(state.settings, 'main', state.printerAreas);
-          const coSlot = resolvePrinterSlotConfig(state.settings, 'co', state.printerAreas);
-          const labelSlot = resolvePrinterSlotConfig(state.settings, 'label', state.printerAreas);
-
-          return (
-            <div className="space-y-5">
-              {/* 1. PRINTER MAIN */}
-              <PrinterSlotCard
-                slotKey="main"
-                badge="MAIN"
-                badgeColorClass="bg-emerald-50 border-emerald-200 text-emerald-700"
-                title="Printer Main (Struk & Laporan Shift)"
-                subtitle="Printer utama untuk struk transaksi lunas, pre-bill tagihan, dan cetak laporan tutup shift."
-                config={mainSlot}
-                billAutoPrint={Boolean(state.settings.autoPrintBill)}
-                onToggleBillAutoPrint={(checked) => updateSettings({ autoPrintBill: checked })}
-                onChange={(next) => {
-                  bt.updatePrefs({
-                    paperSize: next.paperSize,
-                    autoCut: next.autoCut !== false,
-                    autoDisconnectAfterPrint: Boolean(next.disconnectAfterPrint),
-                  });
-                  updateSettings({
-                    mainPrinterConfig: next,
-                    autoPrintMain: Boolean(next.autoPrintOnPayment),
-                    mainPrinterDeviceId: next.bluetoothDeviceId || '',
-                    primaryPrinterMode: isNetworkModule(next.printerModule)
-                      ? 'network'
-                      : 'bluetooth',
-                  });
-                }}
-              />
-
-              {/* 2. PRINTER CAPTAIN ORDER (CO) */}
-              <PrinterSlotCard
-                slotKey="co"
-                badge="CAPTAIN ORDER"
-                badgeColorClass="bg-purple-50 border-purple-200 text-purple-700"
-                title="Printer Captain Order (CO / Dapur)"
-                subtitle="Printer tiket pesanan dapur/checker yang mencetak daftar menu saat pesanan disimpan atau dibayar."
-                config={coSlot}
-                onChange={(next) => {
-                  updateSettings({
-                    coPrinterConfig: next,
-                    autoPrintCO: Boolean(next.autoPrintOnOrder),
-                    coPrinterDeviceId: next.bluetoothDeviceId || '',
-                  });
-                }}
-              />
-
-              {/* 3. PRINTER LABEL (STIKER CUP/KEMASAN MENU) */}
-              <PrinterSlotCard
-                slotKey="label"
-                badge="LABEL STICKER"
-                badgeColorClass="bg-amber-50 border-amber-200 text-amber-800"
-                title="Printer Label (Stiker Menu Makanan & Minuman)"
-                subtitle="Mencetak stiker label per item/cup (nama menu, varian, catatan, nomor antrian) untuk ditempel pada kemasan."
-                config={labelSlot}
-                onChange={(next) => {
-                  updateSettings({ labelPrinterConfig: next });
-                }}
-              />
-
-              {/* 4. TAMBAH PRINTER AREA */}
-              <PrinterAreasManager />
-            </div>
-          );
-        })()}
+        {/* TAB 3: PRINTER (SIMPLIFIED LIST + MODAL) */}
+        {activeTab === 'printer' && <PrinterSettingsPanel />}
 
         {/* TAB: SCANNER BARCODE (SPP & HID & KAMERA) */}
         {activeTab === 'scanner' && (

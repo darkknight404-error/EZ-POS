@@ -112,6 +112,7 @@ export function buildEscPosTenantTicket(params: {
   items: CartItem[];
   paperSize: '58mm' | '80mm';
   autoCut: boolean;
+  feedLines?: number;
   outletName?: string;
 }): Uint8Array {
   const cols = params.paperSize === '80mm' ? 48 : 32;
@@ -153,7 +154,7 @@ export function buildEscPosTenantTicket(params: {
   }
 
   sep();
-  text('\n\n');
+  text('\n'.repeat(Math.max(2, Math.min(12, 2 + (params.feedLines || 0)))));
   if (params.autoCut) {
     push(0x1d, 0x56, 0x41, 0x03);
   }
@@ -189,7 +190,7 @@ export function formatNetworkPrinterError(printer: PrinterArea, reason: string):
 export async function sendBytesViaNetwork(
   printer: PrinterArea,
   bytes: Uint8Array
-): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string }> {
+): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string; noPrinterConnected?: boolean }> {
   if (printer.transportMode === 'queue' || printer.connectionType === 'Browser') {
     return {
       status: 'queued',
@@ -213,6 +214,7 @@ export async function sendBytesViaNetwork(
     if (!ipTrimmed) {
       return {
         status: 'failed',
+        noPrinterConnected: true,
         statusMessage: formatNetworkPrinterError(printer, 'Alamat IP printer ePOS belum diisi.'),
       };
     }
@@ -234,6 +236,7 @@ export async function sendBytesViaNetwork(
       const isTimeout = (err as Error)?.name === 'AbortError';
       return {
         status: 'failed',
+        noPrinterConnected: false,
         statusMessage: formatNetworkPrinterError(
           printer,
           isTimeout
@@ -251,6 +254,7 @@ export async function sendBytesViaNetwork(
   if (!ipTrimmed) {
     return {
       status: 'failed',
+      noPrinterConnected: true,
       statusMessage: formatNetworkPrinterError(printer, 'Alamat IP printer belum diisi.'),
     };
   }
@@ -314,7 +318,7 @@ export async function sendJobToTenantPrinter(
   printer: PrinterArea,
   job: Omit<TenantPrintJob, 'status' | 'statusMessage'> | TenantPrintJob,
   settings: POSSettings
-): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string }> {
+): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string; noPrinterConnected?: boolean }> {
   const isLabel = printer.printerType === 'label' || printer.printerRole === 'Label';
   const syntheticOrder: Order = {
     id: job.id,
@@ -357,6 +361,7 @@ export async function sendJobToTenantPrinter(
         items: job.items,
         paperSize: printer.paperSize,
         autoCut: printer.autoCut,
+        feedLines: printer.feedLines,
         outletName: settings.outletName,
       });
 
@@ -377,6 +382,7 @@ export async function sendJobToTenantPrinter(
     if (!res.ok) {
       return {
         status: 'failed',
+        noPrinterConnected: res.noPrinterConnected,
         statusMessage: formatBluetoothPrinterError(
           areaLabel,
           res.message,
@@ -399,13 +405,17 @@ export async function sendJobToTenantPrinter(
         c === copies - 1 ? Boolean(printer.disconnectAfterPrint) : false
       );
       if (!usbRes.ok) {
-        return { status: 'failed', statusMessage: usbRes.message };
+        return {
+          status: 'failed',
+          noPrinterConnected: usbRes.noPrinterConnected,
+          statusMessage: usbRes.message,
+        };
       }
     }
     return { status: 'sent', statusMessage: `Berhasil mengirim ${copies} copy ke USB Printer ${printer.usbDeviceName || printer.name}.` };
   }
 
-  let lastRes: { status: 'sent' | 'queued' | 'failed'; statusMessage: string } = {
+  let lastRes: { status: 'sent' | 'queued' | 'failed'; statusMessage: string; noPrinterConnected?: boolean } = {
     status: 'failed',
     statusMessage: 'Gagal mengirim tiket jaringan.',
   };
@@ -421,7 +431,7 @@ export async function dispatchFullReceiptToPrinterArea(
   order: Order,
   settings: POSSettings,
   isPreBill = false
-): Promise<{ ok: boolean; message: string }> {
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
   const bytes = buildEscPosOrderReceipt(order, settings, area.paperSize, isPreBill, {
     paperSize: area.paperSize,
     qrMode: 'raster',
@@ -445,6 +455,7 @@ export async function dispatchFullReceiptToPrinterArea(
     if (!res.ok) {
       return {
         ok: false,
+        noPrinterConnected: res.noPrinterConnected,
         message: formatBluetoothPrinterError(
           areaLabel,
           res.message,
@@ -464,13 +475,17 @@ export async function dispatchFullReceiptToPrinterArea(
         c === copies - 1 ? Boolean(area.disconnectAfterPrint) : false
       );
       if (!usbRes.ok) {
-        return { ok: false, message: usbRes.message };
+        return {
+          ok: false,
+          noPrinterConnected: usbRes.noPrinterConnected,
+          message: usbRes.message,
+        };
       }
     }
     return { ok: true, message: `Berhasil mencetak ${copies} copy via USB Printer.` };
   }
 
-  let res: { status: 'sent' | 'queued' | 'failed'; statusMessage: string } = {
+  let res: { status: 'sent' | 'queued' | 'failed'; statusMessage: string; noPrinterConnected?: boolean } = {
     status: 'failed',
     statusMessage: 'Gagal mengirim ke printer jaringan.',
   };
@@ -480,6 +495,7 @@ export async function dispatchFullReceiptToPrinterArea(
   }
   return {
     ok: res.status !== 'failed',
+    noPrinterConnected: res.noPrinterConnected,
     message: res.statusMessage,
   };
 }
@@ -487,7 +503,7 @@ export async function dispatchFullReceiptToPrinterArea(
 export async function testTenantPrinter(
   area: PrinterArea,
   settings: POSSettings
-): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string }> {
+): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string; noPrinterConnected?: boolean }> {
   const testJob: Omit<TenantPrintJob, 'status' | 'statusMessage'> = {
     id: `test_${Date.now()}`,
     createdAt: new Date().toISOString(),
