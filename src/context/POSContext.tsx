@@ -898,6 +898,12 @@ interface POSContextValue {
     printerAreaIds: string[],
     mode?: 'auto' | 'none' | 'custom'
   ) => void;
+  assignProductsToKdsStations: (
+    productIds: string[],
+    stationIds: string[],
+    mode?: 'all' | 'none' | 'custom'
+  ) => void;
+  assignProductsPrintLabel: (productIds: string[], enabled: boolean) => void;
   dispatchOrderToTenants: (order: Order, onlyNewItems?: boolean) => Promise<TenantPrintJob[]>;
   reprintTenantJob: (jobId: string) => Promise<void>;
   clearTenantPrintJobs: () => void;
@@ -3515,8 +3521,14 @@ export const POSProvider: React.FC<{
 
         // 3. Dedicated Label Printer (Sticker per cup / menu item)
         const labelSlot = resolvePrinterSlotConfig(state.settings, 'label', state.printerAreas);
-        if (labelSlot.enabled && labelSlot.autoPrintOnOrder && order.items.length > 0) {
-          const lblRes = await dispatchOrderToLabelSlot(order, state.settings);
+        const labelItems = order.items.filter((it) => {
+          const prod = state.products.find((p) => p.id === it.productId);
+          return prod?.printLabel !== false;
+        });
+        if (labelSlot.enabled && labelSlot.autoPrintOnOrder && labelItems.length > 0) {
+          const labelOrder =
+            labelItems.length === order.items.length ? order : { ...order, items: labelItems };
+          const lblRes = await dispatchOrderToLabelSlot(labelOrder, state.settings);
           const lblConnType = isUsbModule(labelSlot.printerModule)
             ? ('USB' as const)
             : isNetworkModule(labelSlot.printerModule)
@@ -3542,7 +3554,7 @@ export const POSProvider: React.FC<{
               ? `USB: ${labelSlot.usbDeviceName || 'Auto USB'}`
               : labelSlot.bluetoothDeviceName || 'Bluetooth Label',
             paperSize: labelSlot.paperSize || '58mm',
-            items: order.items,
+            items: labelItems,
             status: lblRes.ok ? 'sent' : 'failed',
             statusMessage: lblRes.message,
           });
@@ -7342,6 +7354,56 @@ export const POSProvider: React.FC<{
     [state.printerAreas, notify]
   );
 
+  const assignProductsToKdsStations = useCallback(
+    (
+      productIds: string[],
+      stationIds: string[],
+      mode: 'all' | 'none' | 'custom' = 'custom'
+    ) => {
+      const idSet = new Set(productIds);
+      const uniqueIds = Array.from(new Set(stationIds.filter((id) => id && id !== 'none')));
+      setState((prev) => ({
+        ...prev,
+        products: prev.products.map((p) => {
+          if (!idSet.has(p.id)) return p;
+          if (mode === 'none') {
+            return { ...p, kdsStationIds: ['none'] };
+          }
+          if (mode === 'all' || uniqueIds.length === 0) {
+            return { ...p, kdsStationIds: undefined };
+          }
+          return { ...p, kdsStationIds: uniqueIds };
+        }),
+      }));
+      notify(
+        mode === 'none'
+          ? `${productIds.length} produk dinonaktifkan dari Kitchen Display.`
+          : mode === 'all' || uniqueIds.length === 0
+          ? `${productIds.length} produk dikirim ke semua station KDS.`
+          : `${productIds.length} produk dihubungkan ke ${uniqueIds.length} station KDS.`,
+        'success'
+      );
+    },
+    [notify]
+  );
+
+  const assignProductsPrintLabel = useCallback(
+    (productIds: string[], enabled: boolean) => {
+      const idSet = new Set(productIds);
+      setState((prev) => ({
+        ...prev,
+        products: prev.products.map((p) => (idSet.has(p.id) ? { ...p, printLabel: enabled } : p)),
+      }));
+      notify(
+        enabled
+          ? `Cetak Label diaktifkan untuk ${productIds.length} produk.`
+          : `Cetak Label dinonaktifkan untuk ${productIds.length} produk.`,
+        'success'
+      );
+    },
+    [notify]
+  );
+
   const reprintTenantJob = useCallback(
     async (jobId: string) => {
       const job = state.tenantPrintJobs.find((j) => j.id === jobId);
@@ -9152,6 +9214,8 @@ export const POSProvider: React.FC<{
         deletePrinterArea,
         assignProductsToPrinterArea,
         assignProductsToPrinterAreas,
+        assignProductsToKdsStations,
+        assignProductsPrintLabel,
         dispatchOrderToTenants: dispatchTenantOrder,
         reprintTenantJob,
         clearTenantPrintJobs,

@@ -15,6 +15,7 @@ import { BillPanel } from './components/BillPanel';
 import { CustomerDisplayView } from './components/CustomerDisplayView';
 import { CustomersView } from './components/CustomersView';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
+import { KitchenDisplayView } from './components/KitchenDisplayView';
 import { LoginScreen } from './components/LoginScreen';
 import { OrdersView } from './components/OrdersView';
 import { OnlineOrderView } from './components/OnlineOrderView';
@@ -55,6 +56,12 @@ import {
 } from './utils/format';
 import { tr } from './utils/i18n';
 import { parseOnlineOrderRoute } from './utils/onlineOrder';
+import {
+  broadcastKdsOrdersLocal,
+  buildKdsOrdersSnapshot,
+  getKdsRoomCode,
+  publishKdsOrdersCloud,
+} from './utils/kdsSync';
 
 function formatLiveHeaderClock(d: Date): string {
   const days = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
@@ -431,6 +438,30 @@ const POSShell: React.FC = () => {
       dualDisplayWsRef.current = null;
     };
   }, [dualDisplayEnabled, dualDisplayRoomCode, currentUser, state.settings.outletName]);
+
+  // Publish live Kitchen Display System (KDS) tickets locally & via Firestore relay
+  const kdsEnabled = Boolean(state.settings.kdsEnabled);
+  const kdsRoomCode = useMemo(
+    () => getKdsRoomCode(state.settings.kdsRoomCode),
+    [state.settings.kdsRoomCode]
+  );
+  const kdsSnapshot = useMemo(() => {
+    if (!kdsEnabled || !currentUser) return null;
+    return buildKdsOrdersSnapshot(state.orders, state.products, state.settings);
+  }, [kdsEnabled, currentUser, state.orders, state.products, state.settings]);
+
+  useEffect(() => {
+    if (!kdsSnapshot) return;
+    broadcastKdsOrdersLocal(kdsSnapshot);
+    const timer = window.setTimeout(() => {
+      void publishKdsOrdersCloud(
+        kdsRoomCode,
+        `${getOrCreateClientId()}_kdshost`,
+        kdsSnapshot
+      );
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [kdsSnapshot, kdsRoomCode]);
 
   const userInitials = currentUser
     ? currentUser.name
@@ -958,6 +989,10 @@ const isCustomerDisplayMode =
   typeof window !== 'undefined' &&
   new URLSearchParams(window.location.search).get('display') === 'customer';
 
+const isKitchenDisplayMode =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('display') === 'kds';
+
 const isBackOfficeRoute =
   typeof window !== 'undefined' &&
   /^\/backoffice(\/|$)/i.test(window.location.pathname || '');
@@ -973,6 +1008,10 @@ export default function App() {
         initialMeja={onlineOrderRoute.mejaQuery}
       />
     );
+  }
+
+  if (isKitchenDisplayMode) {
+    return <KitchenDisplayView />;
   }
 
   if (isCustomerDisplayMode) {

@@ -4,6 +4,7 @@ import {
   Bluetooth,
   Camera,
   Check,
+  ChefHat,
   Clock,
   Cloud,
   Code2,
@@ -49,7 +50,7 @@ import {
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { PWAInstallButton } from '../hooks/usePWAInstall';
-import { AppLanguage, TableItem } from '../types/pos';
+import { AppLanguage, KdsStation, TableItem } from '../types/pos';
 import { useBarcodeScanner } from '../utils/barcodeScanner';
 import { useBluetoothPrinter } from '../utils/bluetoothPrinter';
 import {
@@ -71,6 +72,12 @@ import { GOOGLE_APPS_SCRIPT_TEMPLATE, testGASConnection } from '../utils/gasSync
 import { tr, WORLD_LANGUAGES } from '../utils/i18n';
 import { getBusinessFeatures } from '../utils/businessMode';
 import { buildCustomerDisplayUrl, getDisplayWsRoomCode } from '../utils/dualDisplay';
+import {
+  buildKdsUrl,
+  DEFAULT_KDS_STATIONS,
+  getKdsRoomCode,
+  getKdsStations,
+} from '../utils/kdsSync';
 import { isNetworkModule, resolvePrinterSlotConfig } from '../utils/printerDispatcher';
 import { APP_VERSION } from '../utils/version';
 import { PrinterAreasManager } from './PrinterAreasManager';
@@ -85,6 +92,7 @@ type SettingsTab =
   | 'scanner'
   | 'network'
   | 'dual_display'
+  | 'kds'
   | 'integrations'
   | 'account';
 
@@ -149,6 +157,7 @@ export const SettingsView: React.FC = () => {
         'scanner',
         'network',
         'dual_display',
+        'kds',
         'integrations',
         'account',
       ].includes(requestedSettingsTab)
@@ -187,6 +196,9 @@ export const SettingsView: React.FC = () => {
   const [testingCs, setTestingCs] = useState(false);
   const [copiedJoinLink, setCopiedJoinLink] = useState(false);
   const [copiedDisplayLink, setCopiedDisplayLink] = useState(false);
+  const [copiedKdsLink, setCopiedKdsLink] = useState(false);
+  const [kdsQrStationId, setKdsQrStationId] = useState<string>('all');
+  const [newKdsStationName, setNewKdsStationName] = useState('');
 
   const [form, setForm] = useState({
     outletName: state.settings.outletName,
@@ -228,6 +240,10 @@ export const SettingsView: React.FC = () => {
     dualDisplayPromoText: state.settings.dualDisplayPromoText || '',
     dualDisplayShowQris: state.settings.dualDisplayShowQris !== false,
     dualDisplayRoomCode: getDisplayWsRoomCode(state.settings.dualDisplayRoomCode),
+    kdsEnabled: Boolean(state.settings.kdsEnabled),
+    kdsRoomCode: getKdsRoomCode(state.settings.kdsRoomCode),
+    kdsSoundEnabled: state.settings.kdsSoundEnabled !== false,
+    kdsStations: getKdsStations(state.settings) as KdsStation[],
     posInitialView: (state.settings.posInitialView || 'products') as
       | 'products'
       | 'tables'
@@ -355,6 +371,10 @@ export const SettingsView: React.FC = () => {
       dualDisplayPromoText: form.dualDisplayPromoText.trim(),
       dualDisplayShowQris: form.dualDisplayShowQris,
       dualDisplayRoomCode: getDisplayWsRoomCode(form.dualDisplayRoomCode),
+      kdsEnabled: form.kdsEnabled,
+      kdsRoomCode: getKdsRoomCode(form.kdsRoomCode),
+      kdsSoundEnabled: form.kdsSoundEnabled,
+      kdsStations: form.kdsStations.length > 0 ? form.kdsStations : DEFAULT_KDS_STATIONS,
       posInitialView:
         form.posInitialView === 'tables' && (!isFnb || !form.enableTables)
           ? 'products'
@@ -474,6 +494,12 @@ export const SettingsView: React.FC = () => {
           label: 'Dual Display',
           subtitle: 'Layar pelanggan',
           icon: Monitor,
+        },
+        {
+          id: 'kds',
+          label: 'Kitchen Display',
+          subtitle: 'Layar & QR dapur',
+          icon: ChefHat,
         },
       ],
     },
@@ -3087,6 +3113,333 @@ export const SettingsView: React.FC = () => {
                           <Copy className="w-4 h-4 text-[#1d5bd6]" />
                         )}
                         <span>{copiedDisplayLink ? 'Link Tersalin' : 'Salin Link'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
+        {/* TAB: KITCHEN DISPLAY SYSTEM (KDS) */}
+        {activeTab === 'kds' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left Panel: KDS Settings & Station Manager */}
+            <div className="lg:col-span-7 space-y-5">
+              <div className="bg-white/95 rounded-2xl border border-white/90 ring-1 ring-blue-200/45 shadow-sm p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-blue-200/50 pb-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1d5bd6] flex items-center justify-center shrink-0">
+                      <ChefHat className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Kitchen Display System (KDS)
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Layar dapur khusus via link atau scan QR Code. Konfirmasi pesanan selesai
+                        terpisah dari kasir, sedangkan printer tetap berjalan seperti biasa.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 rounded-xl border border-blue-200/70 bg-blue-50/50 px-3 py-2 text-xs font-bold text-slate-800 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={form.kdsEnabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setForm((f) => ({ ...f, kdsEnabled: checked }));
+                        updateSettings({
+                          kdsEnabled: checked,
+                          kdsRoomCode: getKdsRoomCode(form.kdsRoomCode),
+                          kdsStations:
+                            form.kdsStations.length > 0 ? form.kdsStations : DEFAULT_KDS_STATIONS,
+                        });
+                      }}
+                      className="w-4 h-4 accent-[#1d5bd6]"
+                    />
+                    <span>{form.kdsEnabled ? 'Aktif' : 'Nonaktif'}</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Kode Room KDS
+                    </label>
+                    <input
+                      type="text"
+                      value={form.kdsRoomCode}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, kdsRoomCode: e.target.value.toUpperCase() }))
+                      }
+                      placeholder="KDS-EZ01"
+                      className="w-full rounded-xl border border-blue-200/75 bg-white/75 focus:bg-white px-3.5 py-2.5 text-sm font-mono-num uppercase focus:border-[#1d5bd6] focus:outline-none min-h-[44px]"
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    <label className="w-full flex items-center justify-between gap-2 rounded-xl border border-white/85 ring-1 ring-blue-200/40 bg-white/55 px-3.5 py-2.5 min-h-[44px] cursor-pointer">
+                      <span className="text-xs font-bold text-slate-800">
+                        Bunyi Notifikasi Pesanan Baru
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={form.kdsSoundEnabled}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, kdsSoundEnabled: e.target.checked }))
+                        }
+                        className="w-5 h-5 accent-[#1d5bd6]"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Station List Manager */}
+                <div className="pt-2 border-t border-slate-100 space-y-3">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Station Kitchen Display ({form.kdsStations.length})
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Pisahkan layar dapur berdasarkan area (misal: Dapur Utama, Bar / Minuman,
+                      Dessert). Hubungkan tiap produk ke station di menu Produk.
+                    </p>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newKdsStationName}
+                      onChange={(e) => setNewKdsStationName(e.target.value)}
+                      placeholder="Tambah station baru (misal: Bar / Kopi)..."
+                      className="flex-1 rounded-xl border border-blue-200/75 bg-white px-3 py-2 text-xs min-h-[40px] focus:border-[#1d5bd6] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmed = newKdsStationName.trim();
+                        if (!trimmed) return;
+                        const slug = trimmed
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '_')
+                          .replace(/^_+|_+$/g, '')
+                          .slice(0, 24);
+                        const id = `kds_${slug || Date.now()}`;
+                        if (form.kdsStations.some((s) => s.id === id)) {
+                          notify('Nama station sudah ada.', 'info');
+                          return;
+                        }
+                        const nextStations = [
+                          ...form.kdsStations,
+                          { id, name: trimmed, active: true },
+                        ];
+                        setForm((f) => ({ ...f, kdsStations: nextStations }));
+                        updateSettings({ kdsStations: nextStations });
+                        setNewKdsStationName('');
+                        notify(`Station "${trimmed}" ditambahkan.`, 'success');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-3.5 py-2 text-xs font-bold text-white shrink-0 min-h-[40px]"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Tambah</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {form.kdsStations.map((st) => (
+                      <div
+                        key={st.id}
+                        className="rounded-xl border border-blue-200/60 bg-slate-50/70 px-3 py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={st.active}
+                            onChange={(e) => {
+                              const nextStations = form.kdsStations.map((s) =>
+                                s.id === st.id ? { ...s, active: e.target.checked } : s
+                              );
+                              setForm((f) => ({ ...f, kdsStations: nextStations }));
+                              updateSettings({ kdsStations: nextStations });
+                            }}
+                            className="w-4 h-4 accent-[#1d5bd6] shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate">{st.name}</p>
+                            <p className="text-[10px] font-mono-num text-slate-400">
+                              ID: {st.id} ·{' '}
+                              {
+                                state.products.filter((p) =>
+                                  p.kdsStationIds?.includes(st.id)
+                                ).length
+                              }{' '}
+                              produk khusus
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setKdsQrStationId(st.id)}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                              kdsQrStationId === st.id
+                                ? 'bg-[#1d5bd6] text-white border-[#1d5bd6]'
+                                : 'bg-white border-blue-200 text-[#1d5bd6] hover:bg-blue-50'
+                            }`}
+                          >
+                            QR
+                          </button>
+                          {form.kdsStations.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextStations = form.kdsStations.filter(
+                                  (s) => s.id !== st.id
+                                );
+                                setForm((f) => ({ ...f, kdsStations: nextStations }));
+                                updateSettings({ kdsStations: nextStations });
+                                if (kdsQrStationId === st.id) setKdsQrStationId('all');
+                                notify(`Station "${st.name}" dihapus.`, 'info');
+                              }}
+                              className="p-1.5 rounded-lg border border-red-200 bg-white text-red-500 hover:bg-red-50"
+                              title="Hapus station"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pt-1 flex justify-end">
+                  <button
+                    type="submit"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-5 py-2.5 text-xs font-bold text-white min-h-[42px]"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>Simpan Pengaturan KDS</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-blue-50/70 rounded-2xl border border-blue-200 p-4 space-y-2 text-xs text-slate-700">
+                <div className="flex items-center gap-2 font-bold text-[#1d5bd6]">
+                  <Info className="w-4 h-4 shrink-0" />
+                  <span>Cara Menggunakan Kitchen Display (KDS)</span>
+                </div>
+                <ul className="space-y-1.5 list-disc pl-5 text-[11px] leading-relaxed">
+                  <li>
+                    Aktifkan toggle KDS di atas, lalu scan <strong>QR Code</strong> di samping dari
+                    tablet/HP/TV di dapur atau bar — tidak perlu login PIN kasir.
+                  </li>
+                  <li>
+                    Di menu <strong>Produk</strong>, Anda bisa centang produk mana yang masuk ke
+                    station KDS tertentu (produk yang belum diatur otomatis tampil di semua station).
+                  </li>
+                  <li>
+                    Staf dapur tinggal tap tiap item untuk menandai selesai atau klik{' '}
+                    <strong>Selesai Semua</strong>. Status ini hanya berlaku di KDS, sementara
+                    cetak struk &amp; printer area tetap berjalan normal.
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            {/* Right Panel: Launch Link & QR Code */}
+            <div className="lg:col-span-5 bg-white/95 rounded-2xl border border-white/90 ring-1 ring-blue-200/45 shadow-sm p-5 space-y-4">
+              <div className="flex items-center gap-2 border-b border-blue-200/50 pb-3">
+                <QrCode className="w-5 h-5 text-[#1d5bd6]" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Buka / Scan Kitchen Display
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Room{' '}
+                    <span className="font-mono-num font-bold">
+                      {getKdsRoomCode(form.kdsRoomCode)}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Pilih Station untuk Link / QR
+                </label>
+                <select
+                  value={kdsQrStationId}
+                  onChange={(e) => setKdsQrStationId(e.target.value)}
+                  className="w-full rounded-xl border border-blue-200/75 bg-white px-3 py-2 text-xs font-bold text-slate-800 min-h-[40px]"
+                >
+                  <option value="all">Semua Station (Master KDS)</option>
+                  {form.kdsStations.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name} {!st.active ? '(Nonaktif)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {(() => {
+                const kdsUrl = buildKdsUrl(form.kdsRoomCode, kdsQrStationId);
+                return (
+                  <div className="space-y-4">
+                    <div className="flex flex-col items-center justify-center bg-white/90 border border-white/85 ring-1 ring-blue-200/40 rounded-2xl p-4 gap-3">
+                      <div className="bg-white p-3 rounded-xl border border-slate-200">
+                        <QRCodeSVG value={kdsUrl} size={156} />
+                      </div>
+                      <p className="text-[10px] font-mono-num text-slate-500 break-all text-center px-2">
+                        {kdsUrl}
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <a
+                        href={kdsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          if (!form.kdsEnabled) {
+                            setForm((f) => ({ ...f, kdsEnabled: true }));
+                            updateSettings({
+                              kdsEnabled: true,
+                              kdsRoomCode: getKdsRoomCode(form.kdsRoomCode),
+                              kdsStations:
+                                form.kdsStations.length > 0
+                                  ? form.kdsStations
+                                  : DEFAULT_KDS_STATIONS,
+                            });
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-4 py-2.5 text-xs font-bold text-white min-h-[44px]"
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                        <span>Buka Kitchen Display</span>
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(kdsUrl);
+                            setCopiedKdsLink(true);
+                            notify('Link Kitchen Display disalin.', 'success');
+                            setTimeout(() => setCopiedKdsLink(false), 2500);
+                          } catch {
+                            notify('Gagal menyalin link KDS.', 'error');
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/85 ring-1 ring-blue-200/40 bg-white/55 hover:border-[#1d5bd6] px-4 py-2.5 text-xs font-bold text-slate-700 min-h-[44px]"
+                      >
+                        {copiedKdsLink ? (
+                          <Check className="w-4 h-4 text-emerald-600" />
+                        ) : (
+                          <Copy className="w-4 h-4 text-[#1d5bd6]" />
+                        )}
+                        <span>{copiedKdsLink ? 'Link Tersalin' : 'Salin Link'}</span>
                       </button>
                     </div>
                   </div>

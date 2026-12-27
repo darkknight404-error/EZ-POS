@@ -167,6 +167,8 @@ export interface Product {
   image?: string;
   printerAreaId?: string;
   printerAreaIds?: string[];
+  printLabel?: boolean;
+  kdsStationIds?: string[];
   variantAttributeName?: string;
   variants?: ProductVariant[];
   modifiers?: ProductModifier[];
@@ -509,6 +511,7 @@ export interface PrinterSlotConfig {
   usbDeviceId?: string;
   usbDeviceName?: string;
   disconnectAfterPrint?: boolean;
+  feedLines?: number;
   copyCount: number;
   autoCut?: boolean;
   autoPrintOnPayment?: boolean;
@@ -537,6 +540,7 @@ export interface PrinterArea {
   autoCut: boolean;
   autoPrintOnOrder: boolean;
   disconnectAfterPrint?: boolean;
+  feedLines?: number;
   copyCount?: number;
   active: boolean;
   defaultCategories: string[];
@@ -559,6 +563,12 @@ export interface TenantPrintJob {
   items: CartItem[];
   status: 'sent' | 'queued' | 'failed';
   statusMessage: string;
+}
+
+export interface KdsStation {
+  id: string;
+  name: string;
+  active: boolean;
 }
 
 export type PointRewardType = 'product' | 'discount_percent' | 'discount_amount';
@@ -647,6 +657,11 @@ export interface POSSettings {
   dualDisplayPromoText?: string;
   dualDisplayShowQris?: boolean;
   dualDisplayRoomCode?: string;
+  /** Kitchen Display System (KDS) */
+  kdsEnabled?: boolean;
+  kdsRoomCode?: string;
+  kdsStations?: KdsStation[];
+  kdsSoundEnabled?: boolean;
   posInitialView?: 'products' | 'tables' | 'categories';
   enableTableTimer?: boolean;
   priceCategories?: PriceCategory[];

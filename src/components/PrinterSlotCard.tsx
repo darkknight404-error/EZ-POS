@@ -592,36 +592,54 @@ export const PrinterSlotCard: React.FC<PrinterSlotCardProps> = ({
           </div>
         )}
 
-        {/* Jumlah Copy */}
-        <div className="rounded-xl border border-blue-200/55 bg-slate-50/70 p-3">
-          <label className="block text-[11px] font-semibold text-slate-600 mb-1.5">
-            Jumlah Copy Cetak
-          </label>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => update({ copyCount: Math.max(1, (config.copyCount || 1) - 1) })}
-              className="w-8 h-8 rounded-lg border border-blue-200/75 bg-white font-bold text-slate-700"
-            >
-              -
-            </button>
+        {/* Jumlah Copy & Jarak Setelah Cetak */}
+        <div className="rounded-xl border border-blue-200/55 bg-slate-50/70 p-3 space-y-2">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+              Jumlah Copy Cetak
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => update({ copyCount: Math.max(1, (config.copyCount || 1) - 1) })}
+                className="w-8 h-8 rounded-lg border border-blue-200/75 bg-white font-bold text-slate-700"
+              >
+                -
+              </button>
+              <input
+                type="number"
+                min={1}
+                max={10}
+                value={config.copyCount || 1}
+                onChange={(e) =>
+                  update({ copyCount: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })
+                }
+                className="w-full h-8 rounded-lg border border-blue-200/75 bg-white text-center text-xs font-bold font-mono-num"
+              />
+              <button
+                type="button"
+                onClick={() => update({ copyCount: Math.min(10, (config.copyCount || 1) + 1) })}
+                className="w-8 h-8 rounded-lg border border-blue-200/75 bg-white font-bold text-slate-700"
+              >
+                +
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-blue-100/80">
+            <label className="text-[10px] font-semibold text-slate-600">
+              Jarak Setelah Cetak
+            </label>
             <input
               type="number"
-              min={1}
+              min={0}
               max={10}
-              value={config.copyCount || 1}
+              value={config.feedLines ?? 0}
               onChange={(e) =>
-                update({ copyCount: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })
+                update({ feedLines: Math.max(0, Math.min(10, Number(e.target.value) || 0)) })
               }
-              className="w-full h-8 rounded-lg border border-blue-200/75 bg-white text-center text-xs font-bold font-mono-num"
+              className="w-14 h-7 rounded-md border border-blue-200/75 bg-white text-center text-xs font-bold font-mono-num"
+              title="Jumlah baris spasi kosong setelah cetak"
             />
-            <button
-              type="button"
-              onClick={() => update({ copyCount: Math.min(10, (config.copyCount || 1) + 1) })}
-              className="w-8 h-8 rounded-lg border border-blue-200/75 bg-white font-bold text-slate-700"
-            >
-              +
-            </button>
           </div>
         </div>
 
