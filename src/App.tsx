@@ -39,6 +39,7 @@ import { dispatchFullReceiptToPrinterArea } from './utils/tenantPrinter';
 import {
   getDefaultServerOrigin,
   getOrCreateClientId,
+  isLikelyStaticCloudHost,
   pushRoomStateHttp,
   toWebSocketUrl,
 } from './utils/clientServerSync';
@@ -47,6 +48,7 @@ import {
   DUAL_DISPLAY_AUTH_CODE,
   DualDisplaySnapshot,
   getDisplayWsRoomCode,
+  publishDualDisplayCloud,
 } from './utils/dualDisplay';
 import {
   calcCartLineDiscount,
@@ -316,35 +318,47 @@ const POSShell: React.FC = () => {
   const dualDisplayWsRef = useRef<WebSocket | null>(null);
   latestDualDisplayRef.current = dualDisplaySnapshot;
 
-  // Broadcast locally & to server on every snapshot update
+  // Broadcast locally, via Firestore cloud relay (cross-device / Vercel), and optionally via LAN WS/HTTP
   useEffect(() => {
     if (!dualDisplaySnapshot) return;
     broadcastDualDisplayLocal(dualDisplaySnapshot);
 
-    const ws = dualDisplayWsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(
-        JSON.stringify({
-          type: 'state:push',
-          roomCode: dualDisplayRoomCode,
-          sharedState: dualDisplaySnapshot,
-        })
-      );
-    } else {
-      void pushRoomStateHttp(
-        getDefaultServerOrigin(),
-        dualDisplayRoomCode,
-        `${getOrCreateClientId()}_disphost`,
-        dualDisplaySnapshot,
-        DUAL_DISPLAY_AUTH_CODE,
-        'server'
-      );
+    const serverOrigin = getDefaultServerOrigin();
+    const displayHostId = `${getOrCreateClientId()}_disphost`;
+
+    const cloudTimer = window.setTimeout(() => {
+      void publishDualDisplayCloud(dualDisplayRoomCode, displayHostId, dualDisplaySnapshot);
+    }, 250);
+
+    if (!isLikelyStaticCloudHost(serverOrigin)) {
+      const ws = dualDisplayWsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: 'state:push',
+            roomCode: dualDisplayRoomCode,
+            sharedState: dualDisplaySnapshot,
+          })
+        );
+      } else {
+        void pushRoomStateHttp(
+          serverOrigin,
+          dualDisplayRoomCode,
+          displayHostId,
+          dualDisplaySnapshot,
+          DUAL_DISPLAY_AUTH_CODE,
+          'server'
+        );
+      }
     }
+
+    return () => window.clearTimeout(cloudTimer);
   }, [dualDisplaySnapshot, dualDisplayRoomCode]);
 
-  // Maintain lightweight WebSocket server room for cross-device Customer Display
+  // Maintain lightweight WebSocket server room for local LAN Customer Display (skipped on static hosts like Vercel)
   useEffect(() => {
-    if (!dualDisplayEnabled || !currentUser) {
+    const serverOrigin = getDefaultServerOrigin();
+    if (!dualDisplayEnabled || !currentUser || isLikelyStaticCloudHost(serverOrigin)) {
       dualDisplayWsRef.current = null;
       return;
     }
@@ -352,7 +366,6 @@ const POSShell: React.FC = () => {
     let closed = false;
     let reconnectTimer: number | null = null;
     let pingTimer: number | null = null;
-    const serverOrigin = getDefaultServerOrigin();
     const displayHostId = `${getOrCreateClientId()}_disphost`;
 
     const connect = () => {

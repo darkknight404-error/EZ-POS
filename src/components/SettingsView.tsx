@@ -3026,6 +3026,13 @@ export const SettingsView: React.FC = () => {
                       <button
                         type="button"
                         onClick={async () => {
+                          if (!form.dualDisplayEnabled) {
+                            setForm((f) => ({ ...f, dualDisplayEnabled: true }));
+                            updateSettings({
+                              dualDisplayEnabled: true,
+                              dualDisplayRoomCode: getDisplayWsRoomCode(form.dualDisplayRoomCode),
+                            });
+                          }
                           try {
                             await navigator.clipboard.writeText(displayUrl);
                             setCopiedDisplayLink(true);

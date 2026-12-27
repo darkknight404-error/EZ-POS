@@ -16,12 +16,14 @@ import {
   DualDisplaySnapshot,
   getDisplayWsRoomCode,
   loadDualDisplayLocal,
+  subscribeDualDisplayCloud,
   subscribeDualDisplayLocal,
 } from '../utils/dualDisplay';
 import {
   fetchServerRoomSnapshot,
   getDefaultServerOrigin,
   getOrCreateClientId,
+  isLikelyStaticCloudHost,
   toWebSocketUrl,
 } from '../utils/clientServerSync';
 import { formatRupiah, setActiveCurrencyCode } from '../utils/format';
@@ -60,8 +62,17 @@ export const CustomerDisplayView: React.FC = () => {
 
   const [snapshot, setSnapshot] = useState<DualDisplaySnapshot | null>(() => loadDualDisplayLocal());
   const [wsConnected, setWsConnected] = useState(false);
+  const [cloudConnected, setCloudConnected] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const isSnapshotNewerOrEqual = (prev: DualDisplaySnapshot | null, incoming: DualDisplaySnapshot): boolean => {
+    if (!prev) return true;
+    const prevTs = Date.parse(prev.updatedAt || '');
+    const nextTs = Date.parse(incoming.updatedAt || '');
+    if (Number.isNaN(prevTs) || Number.isNaN(nextTs)) return true;
+    return nextTs >= prevTs;
+  };
 
   // Live clock
   useEffect(() => {
@@ -88,31 +99,44 @@ export const CustomerDisplayView: React.FC = () => {
   // 1) Local same-device sync (BroadcastChannel + localStorage)
   useEffect(() => {
     const unsub = subscribeDualDisplayLocal((next) => {
-      setSnapshot((prev) => {
-        if (prev && prev.updatedAt > next.updatedAt) return prev;
-        return next;
-      });
+      setSnapshot((prev) => (isSnapshotNewerOrEqual(prev, next) ? next : prev));
     });
     return unsub;
   }, []);
 
-  // 2) Cross-device WebSocket + HTTP fallback sync
+  // 2) Cloud real-time sync via Firestore /cs_rooms relay (works on Vercel & any device)
   useEffect(() => {
+    const unsub = subscribeDualDisplayCloud(
+      roomCode,
+      (incoming) => {
+        setSnapshot((prev) => (isSnapshotNewerOrEqual(prev, incoming) ? incoming : prev));
+      },
+      (connected) => {
+        setCloudConnected(connected);
+      }
+    );
+    return unsub;
+  }, [roomCode]);
+
+  // 3) Optional local LAN WebSocket + HTTP fallback sync (skipped on static hosts like Vercel)
+  useEffect(() => {
+    const serverOrigin = getDefaultServerOrigin();
+    if (isLikelyStaticCloudHost(serverOrigin)) {
+      setWsConnected(false);
+      return;
+    }
+
     let closed = false;
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let pingTimer: number | null = null;
-    const serverOrigin = getDefaultServerOrigin();
     const clientId = `${getOrCreateClientId()}_disp`;
 
     const applyRemote = (data: unknown) => {
       if (!data || typeof data !== 'object') return;
       const incoming = data as DualDisplaySnapshot;
       if (!incoming.mode) return;
-      setSnapshot((prev) => {
-        if (prev && prev.updatedAt > incoming.updatedAt) return prev;
-        return incoming;
-      });
+      setSnapshot((prev) => (isSnapshotNewerOrEqual(prev, incoming) ? incoming : prev));
     };
 
     const pullHttp = async () => {
@@ -283,15 +307,21 @@ export const CustomerDisplayView: React.FC = () => {
 
           <span
             title={
-              wsConnected
-                ? `Terhubung Live (${roomCode})`
-                : `Sinkronisasi Lokal (${roomCode})`
+              cloudConnected
+                ? `Terhubung Live Cloud (${roomCode})`
+                : wsConnected
+                ? `Terhubung Live LAN (${roomCode})`
+                : snapshot
+                ? `Sinkronisasi Lokal (${roomCode})`
+                : `Menunggu Kasir (${roomCode})`
             }
             className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-2.5 py-1.5 text-[11px] font-bold"
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                wsConnected || snapshot ? 'bg-emerald-400' : 'bg-amber-300 animate-pulse'
+                cloudConnected || wsConnected || snapshot
+                  ? 'bg-emerald-400'
+                  : 'bg-amber-300 animate-pulse'
               }`}
             />
             <span className="hidden md:inline">{roomCode}</span>

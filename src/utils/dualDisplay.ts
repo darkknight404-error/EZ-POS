@@ -1,3 +1,8 @@
+import {
+  publishCsRoomStateFirestore,
+  subscribeCsRoomFirestore,
+} from './csFirestoreSync';
+
 export type DualDisplayMode = 'idle' | 'ordering' | 'checkout' | 'paid';
 
 export interface DualDisplayCartItem {
@@ -146,4 +151,44 @@ export function subscribeDualDisplayLocal(
       // ignore close errors
     }
   };
+}
+
+export async function publishDualDisplayCloud(
+  roomCode: string,
+  clientId: string,
+  snapshot: DualDisplaySnapshot
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await publishCsRoomStateFirestore({
+    roomCode: getDisplayWsRoomCode(roomCode),
+    authCode: DUAL_DISPLAY_AUTH_CODE,
+    clientId,
+    deviceName: `${snapshot.outletName || 'EZ POS'} (Kasir)`,
+    role: 'server',
+    sharedState: snapshot as unknown as Record<string, unknown>,
+  });
+  return { ok: res.ok, error: res.error };
+}
+
+export function subscribeDualDisplayCloud(
+  roomCode: string,
+  onSnapshot: (snapshot: DualDisplaySnapshot) => void,
+  onStatus?: (connected: boolean) => void
+): () => void {
+  return subscribeCsRoomFirestore({
+    roomCode: getDisplayWsRoomCode(roomCode),
+    authCode: DUAL_DISPLAY_AUTH_CODE,
+    onData: (remote) => {
+      onStatus?.(true);
+      const data = remote.sharedState as unknown as DualDisplaySnapshot | null;
+      if (data && typeof data === 'object' && data.mode) {
+        onSnapshot(data);
+      }
+    },
+    onMissing: () => {
+      onStatus?.(false);
+    },
+    onError: () => {
+      onStatus?.(false);
+    },
+  });
 }
