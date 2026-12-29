@@ -29,6 +29,7 @@ import {
   pushShiftDoc,
   toSafeFirestoreId,
 } from '../utils/firebaseSync';
+import { evaluateCoupon, normalizeCouponCode } from '../utils/coupon';
 import {
   INITIAL_COA,
   INITIAL_INGREDIENTS,
@@ -50,6 +51,7 @@ import {
   CartItemModifier,
   COAAccount,
   CommissionType,
+  Coupon,
   Customer,
   DailyClosingBook,
   DepositTransaction,
@@ -191,6 +193,10 @@ import {
   updateOnlineOrderStatusApi,
   updateOnlineOrderStatusInFirestore,
 } from '../utils/onlineOrder';
+import {
+  PublicPointReward,
+  syncCustomerMembersToPortal,
+} from '../utils/customerPortal';
 
 const STORAGE_KEY = 'ezpos_state_v3';
 const CLIENT_CACHE_STORAGE_KEY = 'ezpos_client_cache_state_v1';
@@ -267,6 +273,7 @@ export interface ActiveDraft {
   discountAmount: number;
   billDiscountType: DiscountType;
   billDiscountValue: number;
+  couponCode?: string;
   pointsToRedeem: number;
   selectedPointDiscountRewardId?: string;
   notes: string;
@@ -287,6 +294,7 @@ function createEmptyDraft(businessType: BusinessType = 'fnb'): ActiveDraft {
     discountAmount: 0,
     billDiscountType: 'amount',
     billDiscountValue: 0,
+    couponCode: undefined,
     pointsToRedeem: 0,
     selectedPointDiscountRewardId: undefined,
     notes: '',
@@ -319,6 +327,7 @@ interface PersistedState {
   depositTransactions: DepositTransaction[];
   pointTransactions: PointTransaction[];
   promos: PromoRule[];
+  coupons: Coupon[];
   employees: Employee[];
   settings: POSSettings;
   accountSessionActive: boolean;
@@ -353,6 +362,7 @@ function extractSharedOutletState(s: PersistedState): SharedOutletState {
     depositTransactions: s.depositTransactions,
     pointTransactions: s.pointTransactions,
     promos: s.promos,
+    coupons: s.coupons,
     employees: s.employees,
     settings: s.settings,
   };
@@ -406,6 +416,7 @@ function mergeRemoteSharedState(
       ? remote.pointTransactions
       : prev.pointTransactions,
     promos: Array.isArray(remote.promos) ? remote.promos : prev.promos,
+    coupons: Array.isArray(remote.coupons) ? remote.coupons : prev.coupons,
     employees: Array.isArray(remote.employees) ? remote.employees : prev.employees,
     settings: mergedSettings,
   };
@@ -464,6 +475,7 @@ function createFreshPersistedState(): PersistedState {
     depositTransactions: [],
     pointTransactions: [],
     promos: [],
+    coupons: [],
     employees: [],
     settings: { ...INITIAL_SETTINGS },
     accountSessionActive: false,
@@ -605,6 +617,7 @@ function loadPersistedStateFromStorage(
           : [],
         pointTransactions: Array.isArray(parsed.pointTransactions) ? parsed.pointTransactions : [],
         promos: Array.isArray(parsed.promos) ? parsed.promos : [],
+        coupons: Array.isArray(parsed.coupons) ? parsed.coupons : [],
         employees: Array.isArray(parsed.employees) ? parsed.employees : [],
         settings: mergedSettings,
         accountSessionActive,
@@ -642,6 +655,10 @@ interface POSContextValue {
     itemDiscountTotal: number;
     promoDiscountAmount: number;
     appliedPromos: PromoApplication[];
+    couponId?: string;
+    couponCode?: string;
+    couponDiscountAmount: number;
+    couponError?: string;
     billDiscountAmount: number;
     pointsRedeemed: number;
     rewardPointsUsed: number;
@@ -814,6 +831,13 @@ interface POSContextValue {
   upsertPromo: (promo: PromoRule) => void;
   deletePromo: (id: string) => void;
   togglePromoActive: (id: string) => void;
+
+  // Coupons / Vouchers
+  upsertCoupon: (coupon: Coupon) => void;
+  deleteCoupon: (id: string) => void;
+  toggleCouponActive: (id: string) => void;
+  applyCouponToDraft: (rawCode: string) => { ok: boolean; message: string };
+  removeCouponFromDraft: () => void;
 
   // Employees & Product Commissions
   upsertEmployee: (employee: Employee) => void;
@@ -1714,23 +1738,43 @@ export const POSProvider: React.FC<{
       promoEval.promoDiscountAmount
     );
     const afterItemAndPromo = Math.max(0, subtotal - itemDiscountTotal - promoDiscountAmount);
+    const activeCouponObj = draft.couponCode
+      ? state.coupons.find((c) => normalizeCouponCode(c.code) === normalizeCouponCode(draft.couponCode || ''))
+      : undefined;
+    const couponEval = draft.couponCode
+      ? evaluateCoupon(activeCouponObj, afterItemAndPromo, {
+          channel: 'pos',
+          ignoreUsageLimit: Boolean(
+            draft.editingOrderId &&
+              state.orders.some(
+                (o) =>
+                  o.id === draft.editingOrderId &&
+                  o.couponId &&
+                  activeCouponObj &&
+                  o.couponId === activeCouponObj.id
+              )
+          ),
+        })
+      : { valid: false, discountAmount: 0, reason: undefined };
+    const couponDiscountAmount = couponEval.valid ? couponEval.discountAmount : 0;
+    const afterItemPromoCoupon = Math.max(0, afterItemAndPromo - couponDiscountAmount);
     let billDiscountAmount = 0;
     if ((draft.billDiscountValue || 0) > 0) {
       if (draft.billDiscountType === 'percent') {
         const pct = Math.min(100, Math.max(0, draft.billDiscountValue || 0));
-        billDiscountAmount = Math.round((afterItemAndPromo * pct) / 100);
+        billDiscountAmount = Math.round((afterItemPromoCoupon * pct) / 100);
       } else {
         billDiscountAmount = Math.min(
-          afterItemAndPromo,
+          afterItemPromoCoupon,
           Math.max(0, draft.billDiscountValue || 0)
         );
       }
     } else if ((draft.discountAmount || 0) > 0) {
-      billDiscountAmount = Math.min(afterItemAndPromo, Math.max(0, draft.discountAmount || 0));
+      billDiscountAmount = Math.min(afterItemPromoCoupon, Math.max(0, draft.discountAmount || 0));
     }
     const discountAmount = Math.min(
       subtotal,
-      itemDiscountTotal + promoDiscountAmount + billDiscountAmount
+      itemDiscountTotal + promoDiscountAmount + couponDiscountAmount + billDiscountAmount
     );
     const afterDisc = Math.max(0, subtotal - discountAmount);
     const serviceAmount = Math.round((afterDisc * (state.settings.servicePercent || 0)) / 100);
@@ -1802,6 +1846,10 @@ export const POSProvider: React.FC<{
       itemDiscountTotal,
       promoDiscountAmount,
       appliedPromos: promoEval.appliedPromos,
+      couponId: couponEval.valid ? activeCouponObj?.id : undefined,
+      couponCode: couponEval.valid ? activeCouponObj?.code : draft.couponCode,
+      couponDiscountAmount,
+      couponError: draft.couponCode && !couponEval.valid ? couponEval.reason : undefined,
       billDiscountAmount,
       pointsRedeemed: requestedPoints + rewardPointsUsed + pointDiscountRewardPoints,
       rewardPointsUsed,
@@ -1818,11 +1866,15 @@ export const POSProvider: React.FC<{
     draft.discountAmount,
     draft.billDiscountType,
     draft.billDiscountValue,
+    draft.couponCode,
+    draft.editingOrderId,
     draft.customerId,
     draft.pointsToRedeem,
     draft.selectedPointDiscountRewardId,
     state.products,
     state.promos,
+    state.coupons,
+    state.orders,
     state.customers,
     state.settings.servicePercent,
     state.settings.taxPercent,
@@ -2268,7 +2320,14 @@ export const POSProvider: React.FC<{
                 Math.max(0, subtotal - itemDiscountTotal),
                 promoEval.promoDiscountAmount
               );
-              const afterItemPromo = Math.max(0, subtotal - itemDiscountTotal - promoDiscountAmount);
+              const couponDiscountAmount = Math.min(
+                Math.max(0, subtotal - itemDiscountTotal - promoDiscountAmount),
+                targetOrder.couponDiscountAmount || 0
+              );
+              const afterItemPromo = Math.max(
+                0,
+                subtotal - itemDiscountTotal - promoDiscountAmount - couponDiscountAmount
+              );
               let billDiscountAmount = 0;
               if ((targetOrder.billDiscountValue || 0) > 0) {
                 billDiscountAmount =
@@ -2278,7 +2337,7 @@ export const POSProvider: React.FC<{
               }
               const discountAmount = Math.min(
                 subtotal,
-                itemDiscountTotal + promoDiscountAmount + billDiscountAmount
+                itemDiscountTotal + promoDiscountAmount + couponDiscountAmount + billDiscountAmount
               );
               const afterDisc = Math.max(0, subtotal - discountAmount);
               const serviceAmount = Math.round(
@@ -3543,6 +3602,9 @@ export const POSProvider: React.FC<{
       itemDiscountTotal: draftTotals.itemDiscountTotal,
       promoDiscountAmount: draftTotals.promoDiscountAmount,
       appliedPromos: draftTotals.appliedPromos.length ? draftTotals.appliedPromos : undefined,
+      couponId: draftTotals.couponId,
+      couponCode: draftTotals.couponDiscountAmount > 0 ? draftTotals.couponCode : undefined,
+      couponDiscountAmount: draftTotals.couponDiscountAmount || undefined,
       pointsRedeemed: draftTotals.pointsRedeemed || undefined,
       pointsDiscountAmount: draftTotals.pointsDiscountAmount || undefined,
       pointRewardPointsUsed: draftTotals.rewardPointsUsed || undefined,
@@ -4014,7 +4076,10 @@ export const POSProvider: React.FC<{
       const legacyItemSum = ord.items.reduce((s, it) => s + calcCartLineDiscount(it), 0);
       const fallbackBillAmt = Math.max(
         0,
-        (ord.discountAmount || 0) - legacyItemSum - (ord.promoDiscountAmount || 0)
+        (ord.discountAmount || 0) -
+          legacyItemSum -
+          (ord.promoDiscountAmount || 0) -
+          (ord.couponDiscountAmount || 0)
       );
       setDraft({
         editingOrderId: ord.id,
@@ -4028,6 +4093,7 @@ export const POSProvider: React.FC<{
         discountAmount: ord.billDiscountAmount ?? fallbackBillAmt,
         billDiscountType: ord.billDiscountType || 'amount',
         billDiscountValue: ord.billDiscountValue ?? (ord.billDiscountAmount ?? fallbackBillAmt),
+        couponCode: ord.couponCode || undefined,
         pointsToRedeem: Math.max(
           0,
           (ord.pointsRedeemed || 0) -
@@ -4371,6 +4437,15 @@ export const POSProvider: React.FC<{
         }
       }
 
+      const nextCoupons =
+        targetOrder.status === 'paid' && targetOrder.couponId
+          ? prev.coupons.map((c) =>
+              c.id === targetOrder.couponId
+                ? { ...c, usedCount: Math.max(0, (c.usedCount || 0) - 1) }
+                : c
+            )
+          : prev.coupons;
+
       return {
         ...prev,
         products: nextProducts,
@@ -4381,6 +4456,7 @@ export const POSProvider: React.FC<{
         customers: nextCustomers,
         depositTransactions: nextDepositTx,
         pointTransactions: nextPointTx,
+        coupons: nextCoupons,
         orders: prev.orders.map((o) =>
           o.id === targetOrder.id
             ? {
@@ -4548,6 +4624,13 @@ export const POSProvider: React.FC<{
       }
 
       const finalOrder: Order = { ...paidOrder, stockDeducted: true };
+      const wasAlreadyPaid = prev.orders.some((o) => o.id === finalOrder.id && o.status === 'paid');
+      const nextCoupons =
+        !wasAlreadyPaid && finalOrder.couponId
+          ? prev.coupons.map((c) =>
+              c.id === finalOrder.couponId ? { ...c, usedCount: (c.usedCount || 0) + 1 } : c
+            )
+          : prev.coupons;
       const filteredOrders = prev.orders.filter((o) => o.id !== finalOrder.id);
 
       return {
@@ -4564,6 +4647,7 @@ export const POSProvider: React.FC<{
         customers: nextCustomers,
         depositTransactions: nextDepositTx,
         pointTransactions: nextPointTx,
+        coupons: nextCoupons,
         orders: [finalOrder, ...filteredOrders],
       };
     },
@@ -4704,6 +4788,9 @@ export const POSProvider: React.FC<{
         itemDiscountTotal: draftTotals.itemDiscountTotal,
         promoDiscountAmount: draftTotals.promoDiscountAmount,
         appliedPromos: draftTotals.appliedPromos.length ? draftTotals.appliedPromos : undefined,
+        couponId: draftTotals.couponId,
+        couponCode: draftTotals.couponDiscountAmount > 0 ? draftTotals.couponCode : undefined,
+        couponDiscountAmount: draftTotals.couponDiscountAmount || undefined,
         pointsRedeemed: totalPointsUsed || undefined,
         pointsDiscountAmount: effectivePointsDiscount || undefined,
         pointRewardPointsUsed: rewardPointsUsed || undefined,
@@ -4933,6 +5020,9 @@ export const POSProvider: React.FC<{
         itemDiscountTotal: draftTotals.itemDiscountTotal,
         promoDiscountAmount: draftTotals.promoDiscountAmount,
         appliedPromos: draftTotals.appliedPromos.length ? draftTotals.appliedPromos : undefined,
+        couponId: draftTotals.couponId,
+        couponCode: draftTotals.couponDiscountAmount > 0 ? draftTotals.couponCode : undefined,
+        couponDiscountAmount: draftTotals.couponDiscountAmount || undefined,
         billDiscountType: draft.billDiscountType,
         billDiscountValue: draft.billDiscountValue,
         billDiscountAmount: draftTotals.billDiscountAmount,
@@ -6401,6 +6491,118 @@ export const POSProvider: React.FC<{
     [state.promos, state.products, currentUser]
   );
 
+  // === Coupons / Vouchers ===
+  const upsertCoupon = useCallback(
+    (coupon: Coupon) => {
+      const normalizedCode = normalizeCouponCode(coupon.code);
+      if (!normalizedCode) {
+        notify('Kode kupon wajib diisi.', 'error');
+        return;
+      }
+      const cleanCoupon: Coupon = {
+        ...coupon,
+        code: normalizedCode,
+        name: coupon.name.trim() || normalizedCode,
+        discountValue: Math.max(0, Number(coupon.discountValue) || 0),
+        maxDiscountAmount:
+          coupon.maxDiscountAmount && coupon.maxDiscountAmount > 0
+            ? Math.round(coupon.maxDiscountAmount)
+            : undefined,
+        minOrderAmount:
+          coupon.minOrderAmount && coupon.minOrderAmount > 0
+            ? Math.round(coupon.minOrderAmount)
+            : undefined,
+        usageLimit:
+          coupon.usageLimit && coupon.usageLimit > 0
+            ? Math.round(coupon.usageLimit)
+            : undefined,
+        usedCount: Math.max(0, Math.round(coupon.usedCount || 0)),
+        allowOnlineOrder: coupon.allowOnlineOrder !== false,
+      };
+      const dup = state.coupons.find(
+        (c) => normalizeCouponCode(c.code) === normalizedCode && c.id !== cleanCoupon.id
+      );
+      if (dup) {
+        notify(`Kode kupon "${normalizedCode}" sudah digunakan.`, 'error');
+        return;
+      }
+      setState((prev) => {
+        const exists = prev.coupons.some((c) => c.id === cleanCoupon.id);
+        const nextCoupons = exists
+          ? prev.coupons.map((c) => (c.id === cleanCoupon.id ? cleanCoupon : c))
+          : [cleanCoupon, ...prev.coupons];
+        return { ...prev, coupons: nextCoupons };
+      });
+      appendLog('Simpan Kupon', `${cleanCoupon.code} (${cleanCoupon.name})`, 'settings');
+      notify(`Kupon "${cleanCoupon.code}" disimpan.`, 'success');
+    },
+    [state.coupons, appendLog, notify]
+  );
+
+  const deleteCoupon = useCallback(
+    (id: string) => {
+      const target = state.coupons.find((c) => c.id === id);
+      setState((prev) => ({
+        ...prev,
+        coupons: prev.coupons.filter((c) => c.id !== id),
+      }));
+      if (target && draft.couponCode && normalizeCouponCode(draft.couponCode) === normalizeCouponCode(target.code)) {
+        setDraft((prev) => ({ ...prev, couponCode: undefined }));
+      }
+      notify('Kupon dihapus.', 'info');
+    },
+    [state.coupons, draft.couponCode, notify]
+  );
+
+  const toggleCouponActive = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      coupons: prev.coupons.map((c) => (c.id === id ? { ...c, active: !c.active } : c)),
+    }));
+  }, []);
+
+  const applyCouponToDraft = useCallback(
+    (rawCode: string): { ok: boolean; message: string } => {
+      const code = normalizeCouponCode(rawCode);
+      if (!code) {
+        return { ok: false, message: 'Masukkan kode kupon terlebih dahulu.' };
+      }
+      const coupon = state.coupons.find((c) => normalizeCouponCode(c.code) === code);
+      const subtotal = draft.items.reduce((acc, it) => acc + it.unitPrice * it.qty, 0);
+      const itemDiscountTotal = draft.items.reduce((acc, it) => acc + calcCartLineDiscount(it), 0);
+      const promoEval = evaluatePromos(draft.items, state.products, state.promos);
+      const promoDiscountAmount = Math.min(
+        Math.max(0, subtotal - itemDiscountTotal),
+        promoEval.promoDiscountAmount
+      );
+      const eligible = Math.max(0, subtotal - itemDiscountTotal - promoDiscountAmount);
+      const check = evaluateCoupon(coupon, eligible, {
+        channel: 'pos',
+        ignoreUsageLimit: Boolean(
+          draft.editingOrderId &&
+            state.orders.some(
+              (o) => o.id === draft.editingOrderId && coupon && o.couponId === coupon.id
+            )
+        ),
+      });
+      if (!check.valid || !coupon) {
+        const msg = check.reason || 'Kode kupon tidak valid.';
+        notify(msg, 'error');
+        return { ok: false, message: msg };
+      }
+      setDraft((prev) => ({ ...prev, couponCode: coupon.code }));
+      const msg = `Kupon ${coupon.code} terpasang (-Rp ${check.discountAmount.toLocaleString('id-ID')}).`;
+      notify(msg, 'success');
+      return { ok: true, message: msg };
+    },
+    [state.coupons, state.products, state.promos, state.orders, draft.items, draft.editingOrderId, notify]
+  );
+
+  const removeCouponFromDraft = useCallback(() => {
+    setDraft((prev) => ({ ...prev, couponCode: undefined }));
+    notify('Kupon dihapus dari transaksi.', 'info');
+  }, [notify]);
+
   // === Shift ===
   const openShift = useCallback(
     (openingCash: number, cashierId?: string): Shift => {
@@ -7757,6 +7959,7 @@ export const POSProvider: React.FC<{
       depositTransactions: [],
       pointTransactions: [],
       promos: [],
+      coupons: [],
       employees: [],
       settings: INITIAL_SETTINGS,
       accountSessionActive: false,
@@ -7826,6 +8029,7 @@ export const POSProvider: React.FC<{
           ? parsed.pointTransactions
           : prev.pointTransactions || [],
         promos: Array.isArray(parsed.promos) ? parsed.promos : prev.promos || [],
+        coupons: Array.isArray(parsed.coupons) ? parsed.coupons : prev.coupons || [],
         employees: Array.isArray(parsed.employees) ? parsed.employees : prev.employees || [],
       }));
       notify('Backup data berhasil dipulihkan.', 'success');
@@ -8538,9 +8742,11 @@ export const POSProvider: React.FC<{
               : prev.closingBooks,
           };
         case 'promos':
-          return Array.isArray(payload.items)
-            ? { ...prev, promos: payload.items as PromoRule[] }
-            : prev;
+          return {
+            ...prev,
+            promos: Array.isArray(payload.items) ? (payload.items as PromoRule[]) : prev.promos,
+            coupons: Array.isArray(payload.coupons) ? (payload.coupons as Coupon[]) : prev.coupons,
+          };
         case 'employees':
           return Array.isArray(payload.items)
             ? { ...prev, employees: payload.items as Employee[] }
@@ -9262,6 +9468,27 @@ export const POSProvider: React.FC<{
           }))
         : [],
       priceCategories: stateRef.current.settings.priceCategories || [],
+      coupons: (stateRef.current.coupons || []).filter((c) => c.active),
+      loyaltyEnabled: s.enableLoyaltyPoints !== false,
+      pointEarnPerAmount: Math.max(0, Number(s.pointEarnPerAmount) || 10000),
+      pointEarnValue: Math.max(0, Number(s.pointEarnValue ?? 1)),
+      pointRedeemValueRupiah: Math.max(0, Number(s.pointRedeemValueRupiah) || 500),
+      pointRewards: (s.pointProductRewards || [])
+        .filter((r) => r.active)
+        .map<PublicPointReward>((r) => {
+          const prod = stateRef.current.products.find((p) => p.id === r.productId);
+          return {
+            id: r.id,
+            rewardType: r.rewardType || 'product',
+            productId: r.productId,
+            ...(prod?.name ? { productName: prod.name } : {}),
+            ...(r.label ? { label: r.label } : {}),
+            ...(r.discountValue !== undefined ? { discountValue: r.discountValue } : {}),
+            pointsRequired: Math.max(0, Number(r.pointsRequired) || 0),
+            qty: Math.max(1, Number(r.qty) || 1),
+            active: true,
+          };
+        }),
     };
   }, []);
 
@@ -9357,7 +9584,10 @@ export const POSProvider: React.FC<{
           shiftId: activeShiftId,
           items: (inc.items || []).map((it) => ({ ...it, isSavedLine: true })),
           subtotal: inc.subtotal || 0,
-          discountAmount: 0,
+          discountAmount: inc.couponDiscountAmount || 0,
+          couponId: inc.couponId || undefined,
+          couponCode: inc.couponCode || undefined,
+          couponDiscountAmount: inc.couponDiscountAmount || undefined,
           taxAmount: inc.taxAmount || 0,
           serviceAmount: inc.serviceAmount || 0,
           total: inc.total || 0,
@@ -9516,6 +9746,30 @@ export const POSProvider: React.FC<{
     state.products,
     state.tables,
     state.settings,
+    state.coupons,
+  ]);
+
+  // Debounced sync hashed customer loyalty snapshots to /storefronts/{slug}/members/{memberKey} for /customer portal
+  useEffect(() => {
+    if (clientServerConfig.mode === 'client' && !standaloneBackOffice) return;
+    const timer = window.setTimeout(() => {
+      const slug = getEffectiveOutletSlug(stateRef.current.settings);
+      void syncCustomerMembersToPortal(
+        slug,
+        firebaseUser?.uid,
+        stateRef.current.customers,
+        stateRef.current.pointTransactions
+      );
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [
+    clientServerConfig.mode,
+    standaloneBackOffice,
+    firebaseUser?.uid,
+    state.settings.outletSlug,
+    state.settings.outletName,
+    state.customers,
+    state.pointTransactions,
   ]);
 
   // Listen & poll for incoming online orders (Firestore real-time + WebSocket + HTTP poll + BroadcastChannel)
@@ -9761,6 +10015,11 @@ export const POSProvider: React.FC<{
         upsertPromo,
         deletePromo,
         togglePromoActive,
+        upsertCoupon,
+        deleteCoupon,
+        toggleCouponActive,
+        applyCouponToDraft,
+        removeCouponFromDraft,
         upsertEmployee,
         deleteEmployee,
         toggleEmployeeActive,

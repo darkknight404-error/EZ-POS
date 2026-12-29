@@ -627,6 +627,113 @@ service cloud.firestore {
           && existing().ownerId == request.auth.uid
           && ownsStorefront(slug);
       }
+
+      // === Customer Portal Member Lookup (SHA-256 hash of slug + normalized phone) ===
+      function isValidStorefrontMember(data, slug, memberKey) {
+        return data.memberKey is string
+          && data.memberKey == memberKey
+          && isValidId(data.memberKey)
+          && data.slug is string
+          && data.slug == slug
+          && isValidSlug(data.slug)
+          && data.ownerId is string
+          && data.ownerId == request.auth.uid
+          && isValidId(data.ownerId)
+          && data.displayName is string
+          && data.displayName.size() >= 1
+          && data.displayName.size() <= 120
+          && data.phoneMasked is string
+          && data.phoneMasked.size() >= 1
+          && data.phoneMasked.size() <= 40
+          && (data.points is int || data.points is float)
+          && data.points >= 0
+          && (data.depositBalance is int || data.depositBalance is float)
+          && data.depositBalance >= 0
+          && data.visitCount is int
+          && data.visitCount >= 0
+          && (data.totalSpent is int || data.totalSpent is float)
+          && data.totalSpent >= 0
+          && data.recentPointHistory is list
+          && data.recentPointHistory.size() <= 15
+          && data.updatedAtIso is string
+          && data.updatedAtIso.size() >= 1
+          && data.updatedAtIso.size() <= 64
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp;
+      }
+
+      match /members/{memberKey} {
+        // Pelanggan hanya dapat mengambil dokumen miliknya menggunakan hash SHA-256 dari (slug + nomor HP); list dilarang agar data pelanggan tidak dapat di-scrape.
+        allow get: if isValidSlug(slug) && isValidId(memberKey);
+        allow list: if false;
+
+        allow create: if isSignedIn()
+          && isValidSlug(slug)
+          && isValidId(memberKey)
+          && ownsStorefront(slug)
+          && incoming().keys().hasAll([
+            'memberKey',
+            'slug',
+            'ownerId',
+            'displayName',
+            'phoneMasked',
+            'points',
+            'depositBalance',
+            'visitCount',
+            'totalSpent',
+            'recentPointHistory',
+            'updatedAtIso',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'memberKey',
+            'slug',
+            'ownerId',
+            'displayName',
+            'phoneMasked',
+            'points',
+            'depositBalance',
+            'visitCount',
+            'totalSpent',
+            'recentPointHistory',
+            'updatedAtIso',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidStorefrontMember(incoming(), slug, memberKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isSignedIn()
+          && isValidSlug(slug)
+          && isValidId(memberKey)
+          && ownsStorefront(slug)
+          && existing().ownerId == request.auth.uid
+          && isValidStorefrontMember(incoming(), slug, memberKey)
+          && incoming().ownerId == existing().ownerId
+          && incoming().memberKey == existing().memberKey
+          && incoming().slug == existing().slug
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'phoneMasked',
+            'points',
+            'depositBalance',
+            'visitCount',
+            'totalSpent',
+            'recentPointHistory',
+            'updatedAtIso',
+            'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn()
+          && isValidSlug(slug)
+          && isValidId(memberKey)
+          && existing().ownerId == request.auth.uid
+          && ownsStorefront(slug);
+      }
     }
 
     // === Client-Server Multi-Device Relay Rooms (Vercel / Static Host) ===

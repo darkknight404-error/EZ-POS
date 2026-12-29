@@ -163,6 +163,7 @@ export interface SyncableOutletState {
   depositTransactions: unknown[];
   pointTransactions: unknown[];
   promos: unknown[];
+  coupons?: unknown[];
   employees: unknown[];
   settings: POSSettings;
 }
@@ -191,7 +192,10 @@ export function buildSectionPayloads(
       zakatRecords: sanitizeForFirestore(state.zakatRecords.slice(0, 200)),
       closingBooks: sanitizeForFirestore(state.closingBooks.slice(0, 200)),
     },
-    promos: { items: sanitizeForFirestore(state.promos.slice(0, 200)) },
+    promos: {
+      items: sanitizeForFirestore(state.promos.slice(0, 200)),
+      coupons: sanitizeForFirestore((state.coupons || []).slice(0, 200)),
+    },
     employees: { items: sanitizeForFirestore(state.employees.slice(0, 300)) },
     printer_areas: {
       printerAreas: sanitizeForFirestore(state.printerAreas.slice(0, 60)),

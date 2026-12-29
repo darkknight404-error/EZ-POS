@@ -365,6 +365,12 @@ export async function createThermalReceiptPDFFile(
   if ((order.promoDiscountAmount || 0) > 0) {
     drawRow('Promo', `-${formatRupiah(order.promoDiscountAmount || 0)}`);
   }
+  if ((order.couponDiscountAmount || 0) > 0) {
+    drawRow(
+      `Kupon${order.couponCode ? ` (${order.couponCode})` : ''}`,
+      `-${formatRupiah(order.couponDiscountAmount || 0)}`
+    );
+  }
   if ((order.pointsDiscountAmount || 0) > 0) {
     drawRow(`Tukar Poin (${order.pointsRedeemed || 0})`, `-${formatRupiah(order.pointsDiscountAmount || 0)}`);
   }
@@ -383,7 +389,8 @@ export async function createThermalReceiptPDFFile(
         return acc + diff + calcCartLineDiscount(it);
       }, 0) +
       (order.discountAmount || 0) +
-      (order.promoDiscountAmount || 0);
+      (order.promoDiscountAmount || 0) +
+      (order.couponDiscountAmount || 0);
     if (totalSave > 0) {
       drawRow('TOTAL HEMAT', formatRupiah(totalSave), true);
     }

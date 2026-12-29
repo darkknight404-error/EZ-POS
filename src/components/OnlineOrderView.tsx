@@ -24,8 +24,9 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { CartItem, CartItemModifier, OrderType, PrintUnit, Product, ProductVariant } from '../types/pos';
+import { CartItem, CartItemModifier, Coupon, OrderType, PrintUnit, Product, ProductVariant } from '../types/pos';
 import { getOrderTypeOptions, normalizeBusinessType } from '../utils/businessMode';
+import { evaluateCoupon, normalizeCouponCode } from '../utils/coupon';
 import { calcCartLineDiscount, formatModifierLabel, formatRupiah, uid } from '../utils/format';
 import {
   fetchOnlineOrderStatusApi,
@@ -149,6 +150,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCouponCode, setAppliedCouponCode] = useState('');
+  const [couponMessage, setCouponMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [phoneModalMode, setPhoneModalMode] = useState<'checkout' | 'header'>('header');
   const [hasIdentifiedOrSkipped, setHasIdentifiedOrSkipped] = useState(false);
@@ -299,19 +303,58 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
       const gross = it.unitPrice * it.qty;
       return s + Math.max(0, gross - calcCartLineDiscount(it));
     }, 0);
+    const availableCoupons: Coupon[] = (storefront?.coupons || []).filter(
+      (c) => c.active && c.allowOnlineOrder !== false
+    );
+    const matchedCoupon = appliedCouponCode
+      ? availableCoupons.find(
+          (c) => normalizeCouponCode(c.code) === normalizeCouponCode(appliedCouponCode)
+        )
+      : undefined;
+    const couponEval = appliedCouponCode
+      ? evaluateCoupon(matchedCoupon, subtotal, { channel: 'online' })
+      : { valid: false, discountAmount: 0, reason: undefined };
+    const couponDiscountAmount = couponEval.valid ? couponEval.discountAmount : 0;
+    const afterCoupon = Math.max(0, subtotal - couponDiscountAmount);
     const servicePercent = Math.max(0, storefront?.servicePercent || 0);
     const taxPercent = Math.max(0, storefront?.taxPercent || 0);
-    const serviceAmount = Math.round((subtotal * servicePercent) / 100);
-    const taxAmount = Math.round(((subtotal + serviceAmount) * taxPercent) / 100);
-    const total = subtotal + serviceAmount + taxAmount;
+    const serviceAmount = Math.round((afterCoupon * servicePercent) / 100);
+    const taxAmount = Math.round(((afterCoupon + serviceAmount) * taxPercent) / 100);
+    const total = afterCoupon + serviceAmount + taxAmount;
     return {
       subtotal,
+      couponId: couponEval.valid ? matchedCoupon?.id : undefined,
+      couponCode: couponEval.valid ? matchedCoupon?.code : undefined,
+      couponDiscountAmount,
+      couponError: appliedCouponCode && !couponEval.valid ? couponEval.reason : undefined,
       serviceAmount,
       taxAmount,
       total,
       selectedQty: activeCartLines.reduce((s, it) => s + it.qty, 0),
     };
-  }, [activeCartLines, storefront]);
+  }, [activeCartLines, storefront, appliedCouponCode]);
+
+  const handleApplyOnlineCoupon = () => {
+    const code = normalizeCouponCode(couponInput);
+    if (!code) {
+      setCouponMessage({ ok: false, text: 'Masukkan kode kupon terlebih dahulu.' });
+      return;
+    }
+    const found = (storefront?.coupons || [])
+      .filter((c) => c.active && c.allowOnlineOrder !== false)
+      .find((c) => normalizeCouponCode(c.code) === code);
+    const res = evaluateCoupon(found, financials.subtotal, { channel: 'online' });
+    if (!res.valid || !found) {
+      setCouponMessage({ ok: false, text: res.reason || 'Kode kupon tidak valid.' });
+      return;
+    }
+    setAppliedCouponCode(found.code);
+    setCouponInput('');
+    setCouponMessage({
+      ok: true,
+      text: `Kupon ${found.code} terpasang (-${formatRupiah(res.discountAmount)}).`,
+    });
+  };
 
   const openProductConfig = (product: Product) => {
     const hasVariants = Boolean(product.variants && product.variants.length > 0);
@@ -470,6 +513,9 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
       notes: orderNotes.trim() || undefined,
       items: cleanItems,
       subtotal: financials.subtotal,
+      couponId: financials.couponId,
+      couponCode: financials.couponCode,
+      couponDiscountAmount: financials.couponDiscountAmount || undefined,
       serviceAmount: financials.serviceAmount,
       taxAmount: financials.taxAmount,
       total: financials.total,
@@ -1674,6 +1720,63 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
 
             {/* Right Checkout Summary Card (Matched to EZ POS Cobalt Blue) */}
             <div className="lg:col-span-5 rounded-2xl bg-gradient-to-br from-[#1a56d4] via-[#154cc2] to-[#113ea3] text-white p-5 sm:p-6 space-y-4 shadow-md">
+              {(storefront.coupons || []).filter((c) => c.active && c.allowOnlineOrder !== false)
+                .length > 0 && (
+                <div className="rounded-xl bg-white/12 border border-white/20 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-blue-50">Punya Kode Kupon?</span>
+                    {appliedCouponCode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAppliedCouponCode('');
+                          setCouponMessage(null);
+                        }}
+                        className="text-[10px] font-bold text-amber-200 hover:underline"
+                      >
+                        Hapus
+                      </button>
+                    )}
+                  </div>
+                  {financials.couponCode ? (
+                    <p className="text-xs font-extrabold text-emerald-200 font-mono-num">
+                      {financials.couponCode} aktif (-{formatRupiah(financials.couponDiscountAmount)})
+                    </p>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={couponInput}
+                        onChange={(e) => {
+                          setCouponInput(e.target.value.toUpperCase().replace(/\s+/g, ''));
+                          setCouponMessage(null);
+                        }}
+                        placeholder="Contoh: HEMAT10"
+                        className="flex-1 min-w-0 rounded-lg bg-white text-slate-900 px-3 py-2 text-xs font-mono-num font-bold uppercase focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyOnlineCoupon}
+                        className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 px-3.5 py-2 text-xs font-extrabold shrink-0"
+                      >
+                        Pakai
+                      </button>
+                    </div>
+                  )}
+                  {(financials.couponError || couponMessage) && (
+                    <p
+                      className={`text-[11px] font-semibold ${
+                        financials.couponError || !couponMessage?.ok
+                          ? 'text-amber-200'
+                          : 'text-emerald-200'
+                      }`}
+                    >
+                      {financials.couponError || couponMessage?.text}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="space-y-2.5 text-xs sm:text-sm">
                 <div className="flex items-center justify-between text-blue-100">
                   <span>Total Belanja ({financials.selectedQty} Barang)</span>
@@ -1682,8 +1785,14 @@ export const OnlineOrderView: React.FC<OnlineOrderViewProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-blue-100">
-                  <span>Diskon</span>
-                  <span className="font-mono-num font-bold text-white">{formatRupiah(0)}</span>
+                  <span>
+                    {financials.couponCode ? `Diskon Kupon (${financials.couponCode})` : 'Diskon'}
+                  </span>
+                  <span className="font-mono-num font-bold text-white">
+                    {financials.couponDiscountAmount > 0
+                      ? `-${formatRupiah(financials.couponDiscountAmount)}`
+                      : formatRupiah(0)}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between text-blue-100">
                   <span>Biaya Layanan</span>

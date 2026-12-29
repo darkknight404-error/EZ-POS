@@ -10,6 +10,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   BusinessType,
   CartItem,
+  Coupon,
   OrderStatus,
   OrderType,
   POSSettings,
@@ -19,6 +20,7 @@ import {
   TableItem,
 } from '../types/pos';
 import { getDefaultServerOrigin } from './clientServerSync';
+import type { PublicPointReward } from './customerPortal';
 import {
   estimateJsonBytes,
   sanitizeForFirestore,
@@ -73,6 +75,12 @@ export interface PublicStorefrontPayload {
   products: Product[];
   tables: Array<Pick<TableItem, 'id' | 'name' | 'area' | 'capacity'>>;
   priceCategories: PriceCategory[];
+  coupons?: Coupon[];
+  loyaltyEnabled?: boolean;
+  pointEarnPerAmount?: number;
+  pointEarnValue?: number;
+  pointRedeemValueRupiah?: number;
+  pointRewards?: PublicPointReward[];
 }
 
 export interface IncomingOnlineOrderPayload {
@@ -87,6 +95,9 @@ export interface IncomingOnlineOrderPayload {
   notes?: string;
   items: CartItem[];
   subtotal: number;
+  couponId?: string;
+  couponCode?: string;
+  couponDiscountAmount?: number;
   serviceAmount: number;
   taxAmount: number;
   total: number;

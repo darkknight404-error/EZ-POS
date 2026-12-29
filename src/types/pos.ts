@@ -360,6 +360,9 @@ export interface Order {
   itemDiscountTotal?: number;
   promoDiscountAmount?: number;
   appliedPromos?: PromoApplication[];
+  couponId?: string;
+  couponCode?: string;
+  couponDiscountAmount?: number;
   pointsRedeemed?: number;
   pointsDiscountAmount?: number;
   pointRewardPointsUsed?: number;
@@ -870,4 +873,22 @@ export interface PromoApplication {
   discountAmount: number;
   freeQty?: number;
   summary: string;
+}
+
+export interface Coupon {
+  id: string;
+  code: string;
+  name: string;
+  description?: string;
+  active: boolean;
+  discountType: DiscountType;
+  discountValue: number;
+  maxDiscountAmount?: number;
+  minOrderAmount?: number;
+  usageLimit?: number;
+  usedCount: number;
+  startDate?: string;
+  endDate?: string;
+  allowOnlineOrder?: boolean;
+  createdAt: string;
 }

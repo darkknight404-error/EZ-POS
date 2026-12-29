@@ -442,6 +442,84 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StorefrontMember": {
+      "title": "StorefrontMember",
+      "description": "Ringkasan poin dan kunjungan member yang dikunci dengan hash SHA-256 dari (slug + nomor HP) agar pelanggan hanya dapat mengecek datanya sendiri di /customer.",
+      "type": "object",
+      "properties": {
+        "memberKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phoneMasked": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "points": {
+          "type": "number"
+        },
+        "depositBalance": {
+          "type": "number"
+        },
+        "visitCount": {
+          "type": "integer"
+        },
+        "totalSpent": {
+          "type": "number"
+        },
+        "recentPointHistory": {
+          "type": "array"
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "memberKey",
+        "slug",
+        "ownerId",
+        "displayName",
+        "phoneMasked",
+        "points",
+        "depositBalance",
+        "visitCount",
+        "totalSpent",
+        "recentPointHistory",
+        "updatedAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -472,6 +550,10 @@
     "/storefronts/{slug}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/StorefrontOrder" },
       "description": "Pesanan Order Online pelanggan (buat & lacak ID spesifik publik, kelola & list hanya owner)."
+    },
+    "/storefronts/{slug}/members/{memberKey}": {
+      "schema": { "$ref": "#/entities/StorefrontMember" },
+      "description": "Lookup poin member pelanggan di /customer (get publik dengan hash SHA-256 slug + No. HP, list dilarang, tulis hanya owner)."
     },
     "/cs_rooms/{roomKey}": {
       "schema": { "$ref": "#/entities/CsRoom" },

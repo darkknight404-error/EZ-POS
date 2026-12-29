@@ -545,7 +545,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 return acc + diff + calcCartLineDiscount(it);
               }, 0) +
               (order.discountAmount || 0) +
-              (order.promoDiscountAmount || 0);
+              (order.promoDiscountAmount || 0) +
+              (order.couponDiscountAmount || 0);
             return (
           <div
             id="thermal-receipt-print"
@@ -894,6 +895,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   </span>
                   <span className="whitespace-nowrap">
                     -{formatRupiah(order.promoDiscountAmount || 0)}
+                  </span>
+                </div>
+              )}
+              {(order.couponDiscountAmount || 0) > 0 && (
+                <div className="flex justify-between gap-2">
+                  <span className="truncate">
+                    Kupon{order.couponCode ? ` (${order.couponCode})` : ''}
+                  </span>
+                  <span className="whitespace-nowrap">
+                    -{formatRupiah(order.couponDiscountAmount || 0)}
                   </span>
                 </div>
               )}

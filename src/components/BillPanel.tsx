@@ -25,6 +25,7 @@ import {
   ShoppingBag,
   StickyNote,
   Tag,
+  Ticket,
   Trash2,
   UserCheck,
   UserPlus,
@@ -75,6 +76,8 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
     selectDraftCustomer,
     togglePointRewardInCart,
     togglePointDiscountReward,
+    applyCouponToDraft,
+    removeCouponFromDraft,
     upsertCustomer,
     topUpCustomerDeposit,
     setActiveNav,
@@ -126,6 +129,8 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
   const [itemDiscType, setItemDiscType] = useState<DiscountType>('percent');
   const [itemDiscVal, setItemDiscVal] = useState('');
   const [negoInput, setNegoInput] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [couponFeedback, setCouponFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [showBillSummary, setShowBillSummary] = useState(false);
 
   // Horizontal swipe-left state to remove entire item line
@@ -2005,6 +2010,17 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
                 </div>
               )}
 
+              {draftTotals.couponDiscountAmount > 0 && draftTotals.couponCode && (
+                <div className="flex justify-between text-blue-700">
+                  <span className="truncate pr-2 font-semibold">
+                    Kupon ({draftTotals.couponCode})
+                  </span>
+                  <span className="font-mono-num font-semibold shrink-0">
+                    -{formatRupiah(draftTotals.couponDiscountAmount)}
+                  </span>
+                </div>
+              )}
+
               {(draftTotals.pointsDiscountAmount > 0 || draftTotals.rewardPointsUsed > 0) && (
                 <div className="flex justify-between text-amber-700">
                   <span>
@@ -2038,6 +2054,68 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
                   {formatRupiah(draftTotals.taxAmount + draftTotals.serviceAmount)}
                 </span>
               </div>
+            </div>
+
+            {/* Kode Kupon / Voucher */}
+            <div className="rounded-xl bg-white/70 backdrop-blur-md border border-blue-200/65 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                  <Ticket className="w-3 h-3 text-[#1d5bd6]" />
+                  <span>Kode Kupon</span>
+                </span>
+                {draft.couponCode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      removeCouponFromDraft();
+                      setCouponInput('');
+                      setCouponFeedback(null);
+                    }}
+                    className="text-[10px] font-bold text-red-600 hover:underline"
+                  >
+                    Hapus Kupon
+                  </button>
+                )}
+              </div>
+              {draft.couponCode && draftTotals.couponDiscountAmount > 0 ? (
+                <div className="flex items-center justify-between rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-[11px]">
+                  <span className="font-mono-num font-extrabold text-emerald-800">
+                    {draft.couponCode} aktif
+                  </span>
+                  <span className="font-mono-num font-bold text-emerald-700">
+                    -{formatRupiah(draftTotals.couponDiscountAmount)}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={couponInput}
+                    onChange={(e) => {
+                      setCouponInput(e.target.value.toUpperCase().replace(/\s+/g, ''));
+                      setCouponFeedback(null);
+                    }}
+                    placeholder="Ketik kode (mis. HEMAT10)"
+                    className="flex-1 min-w-0 rounded-lg border border-blue-200/75 bg-white/85 focus:bg-white px-2.5 py-1.5 text-xs font-mono-num uppercase focus:border-[#1d5bd6] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = applyCouponToDraft(couponInput);
+                      setCouponFeedback({ ok: res.ok, msg: res.message });
+                      if (res.ok) setCouponInput('');
+                    }}
+                    className="rounded-lg bg-[#1d5bd6] hover:bg-[#1749b0] px-3 py-1.5 text-[11px] font-bold text-white shrink-0"
+                  >
+                    Pasang
+                  </button>
+                </div>
+              )}
+              {(draftTotals.couponError || (couponFeedback && !couponFeedback.ok)) && (
+                <p className="text-[10px] font-semibold text-red-600">
+                  {draftTotals.couponError || couponFeedback?.msg}
+                </p>
+              )}
             </div>
 
             {canGiveDiscount ? (

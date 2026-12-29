@@ -528,6 +528,15 @@ export function buildEscPosOrderReceipt(
   if ((order.promoDiscountAmount || 0) > 0) {
     text(padLine('Promo', `-${formatRupiah(order.promoDiscountAmount || 0)}`, cols));
   }
+  if ((order.couponDiscountAmount || 0) > 0) {
+    text(
+      padLine(
+        `Kupon${order.couponCode ? ` (${order.couponCode})` : ''}`,
+        `-${formatRupiah(order.couponDiscountAmount || 0)}`,
+        cols
+      )
+    );
+  }
   if ((order.pointsDiscountAmount || 0) > 0) {
     text(padLine(`Tukar Poin (${order.pointsRedeemed || 0})`, `-${formatRupiah(order.pointsDiscountAmount || 0)}`, cols));
   }
@@ -544,9 +553,19 @@ export function buildEscPosOrderReceipt(
     push(0x1d, 0x21, 0x00);
   }
   push(0x1b, 0x45, 0x00);
-  if (isWarung && totalSavingsWarung + (order.discountAmount || 0) + (order.promoDiscountAmount || 0) > 0) {
+  if (
+    isWarung &&
+    totalSavingsWarung +
+      (order.discountAmount || 0) +
+      (order.promoDiscountAmount || 0) +
+      (order.couponDiscountAmount || 0) >
+      0
+  ) {
     const grandSave =
-      totalSavingsWarung + (order.discountAmount || 0) + (order.promoDiscountAmount || 0);
+      totalSavingsWarung +
+      (order.discountAmount || 0) +
+      (order.promoDiscountAmount || 0) +
+      (order.couponDiscountAmount || 0);
     text(padLine('TOTAL HEMAT', formatRupiah(grandSave), cols));
   }
 

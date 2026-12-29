@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Coins,
+  Copy,
   Edit3,
+  ExternalLink,
   Gift,
   Phone,
   Plus,
+  QrCode,
   Search,
   Trash2,
   UserPlus,
@@ -14,7 +17,10 @@ import {
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { Customer, PaymentMethod, PointProductReward, PointRewardType } from '../types/pos';
+import { buildCustomerPortalUrl, buildLiveCustomerPortalUrl } from '../utils/customerPortal';
 import { formatDateTime, formatRupiah, uid } from '../utils/format';
+import { getEffectiveOutletSlug } from '../utils/onlineOrder';
+import { QRCodeSVG } from './QRCodeSVG';
 
 export const BackOfficeCustomersTab: React.FC = () => {
   const {
@@ -24,7 +30,13 @@ export const BackOfficeCustomersTab: React.FC = () => {
     topUpCustomerDeposit,
     adjustCustomerPoints,
     updateSettings,
+    notify,
   } = usePOS();
+
+  const [showPortalQr, setShowPortalQr] = useState(false);
+  const outletSlug = getEffectiveOutletSlug(state.settings);
+  const portalDisplayUrl = buildCustomerPortalUrl(outletSlug, state.settings.onlineOrderCustomDomain);
+  const portalLiveUrl = buildLiveCustomerPortalUrl(outletSlug);
 
   const [search, setSearch] = useState('');
   const [subTab, setSubTab] = useState<'list' | 'deposits' | 'points' | 'rules'>('list');
@@ -183,6 +195,47 @@ export const BackOfficeCustomersTab: React.FC = () => {
           <p className="text-[11px] text-slate-500 mt-0.5">
             1 poin = {formatRupiah(state.settings.pointRedeemValueRupiah || 500)} potongan
           </p>
+        </div>
+      </div>
+
+      {/* Portal Cek Poin Pelanggan (/customer) Share Bar */}
+      <div className="bg-gradient-to-r from-[#1d5bd6] to-[#1749b0] rounded-2xl p-4 text-white shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <p className="text-xs font-extrabold flex items-center gap-1.5">
+            <QrCode className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>Link Cek Poin, Voucher &amp; Kupon Pelanggan</span>
+          </p>
+          <p className="text-[11px] font-mono-num text-blue-100 truncate">{portalDisplayUrl}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(portalDisplayUrl).catch(() => undefined);
+              notify('Link portal pelanggan disalin.', 'success');
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 px-3 py-2 text-xs font-bold text-white transition"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Salin Link</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowPortalQr(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white text-[#1d5bd6] hover:bg-blue-50 px-3 py-2 text-xs font-extrabold transition"
+          >
+            <QrCode className="w-3.5 h-3.5" />
+            <span>Lihat QR</span>
+          </button>
+          <a
+            href={portalLiveUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 px-3 py-2 text-xs font-extrabold transition"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Buka</span>
+          </a>
         </div>
       </div>
 
@@ -1152,6 +1205,51 @@ export const BackOfficeCustomersTab: React.FC = () => {
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* QR Portal Pelanggan Modal */}
+      {showPortalQr && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-sm rounded-3xl bg-white shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-[#1d5bd6] text-white flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold">QR Cek Poin Member</h3>
+                <p className="text-[11px] text-blue-100">{state.settings.outletName}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPortalQr(false)}
+                className="p-1 rounded-lg hover:bg-white/15"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 text-center space-y-4">
+              <div className="inline-flex p-3 rounded-2xl bg-white border-2 border-blue-100 shadow-xs">
+                <QRCodeSVG value={portalDisplayUrl} size={200} />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-slate-800">
+                  Scan untuk cek poin, voucher &amp; kupon
+                </p>
+                <p className="text-[11px] font-mono-num text-slate-500 break-all">
+                  {portalDisplayUrl}
+                </p>
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Pelanggan cukup memasukkan No. HP terdaftar untuk melihat saldo poin, riwayat poin,
+                voucher tukar poin, dan kode kupon promo yang sedang aktif.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowPortalQr(false)}
+                className="w-full rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] text-white py-2.5 text-xs font-extrabold transition"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

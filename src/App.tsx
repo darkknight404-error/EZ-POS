@@ -13,6 +13,7 @@ import { ApprovalRequestModal } from './components/ApprovalRequestModal';
 import { BackOfficePortal } from './components/BackOfficePortal';
 import { BillPanel } from './components/BillPanel';
 import { CustomerDisplayView } from './components/CustomerDisplayView';
+import { CustomerPortalView } from './components/CustomerPortalView';
 import { CustomersView } from './components/CustomersView';
 import { FirebaseErrorBoundary } from './components/FirebaseErrorBoundary';
 import { KitchenDisplayView } from './components/KitchenDisplayView';
@@ -58,6 +59,7 @@ import {
 } from './utils/format';
 import { tr } from './utils/i18n';
 import { parseOnlineOrderRoute } from './utils/onlineOrder';
+import { parseCustomerPortalRoute } from './utils/customerPortal';
 import {
   broadcastKdsOrdersLocal,
   buildKdsOrdersSnapshot,
@@ -1017,7 +1019,19 @@ const isBackOfficeRoute =
 const onlineOrderRoute =
   typeof window !== 'undefined' ? parseOnlineOrderRoute(window.location.pathname) : null;
 
+const customerPortalRoute =
+  typeof window !== 'undefined' ? parseCustomerPortalRoute(window.location.pathname) : null;
+
 export default function App() {
+  if (customerPortalRoute?.matched) {
+    return (
+      <CustomerPortalView
+        initialSlug={customerPortalRoute.slug}
+        initialPhone={customerPortalRoute.phoneQuery}
+      />
+    );
+  }
+
   if (onlineOrderRoute) {
     return (
       <OnlineOrderView
