@@ -148,6 +148,51 @@ export interface BundleItem {
 
 export type ProductType = 'regular' | 'bundle' | 'stocked';
 
+export interface ProductUnitOption {
+  id: string;
+  name: string;
+  /** Mode rasio untuk UI mudah dipahami: 'sub' = 1 satuan utama berisi X satuan ini (misal 1 bungkus = 15 batang), 'super' = 1 satuan ini berisi X satuan utama (misal 1 slop = 10 bungkus) */
+  ratioMode?: 'sub' | 'super';
+  displayRatio?: number;
+  /** Faktor pengali ke stok satuan utama (misal Batang = 1/15 = 0.066667, Slop = 10) */
+  baseUnitsPerUnit: number;
+  price: number;
+  cost?: number;
+  sku?: string;
+}
+
+export interface WholesaleTier {
+  id?: string;
+  minQty: number;
+  unitPrice: number;
+  label?: string;
+  /** Kosong = berlaku untuk satuan utama; isi unitId untuk satuan tambahan tertentu */
+  unitId?: string;
+}
+
+export type StockMovementType = 'in' | 'out' | 'sale' | 'void' | 'opname' | 'edit';
+
+export interface StockMovement {
+  id: string;
+  createdAt: string;
+  createdBy: string;
+  targetType: 'product' | 'ingredient';
+  targetId: string;
+  targetName: string;
+  movementType: StockMovementType;
+  qtyBefore: number;
+  qtyChange: number;
+  qtyAfter: number;
+  unit: string;
+  reference?: string;
+  note?: string;
+}
+
+export type ReceiptTemplateId = 'classic' | 'compact' | 'modern' | 'warung';
+export type ReceiptFontSize = 'small' | 'normal' | 'large';
+export type ReceiptFontFamily = 'mono' | 'sans' | 'serif';
+export type EscPosFontMode = 'font_a' | 'font_b' | 'double_w';
+
 export interface Product {
   id: string;
   sku: string;
@@ -181,6 +226,13 @@ export interface Product {
   commissionType?: CommissionType;
   commissionValue?: number;
   categoryPrices?: Record<string, number>;
+  /** Harga Nego */
+  allowNego?: boolean;
+  minNegoPrice?: number;
+  /** Produk Multi Satuan (misal 1 bungkus = 15 batang) */
+  multiUnits?: ProductUnitOption[];
+  /** Harga Grosir Bertingkat */
+  wholesaleTiers?: WholesaleTier[];
   /** Khusus Percetakan: cara hitung harga & default ukuran P x L */
   businessType?: BusinessType;
   printPricingMode?: PrintPricingMode;
@@ -244,6 +296,15 @@ export interface CartItem {
   commissionType?: CommissionType;
   commissionValue?: number;
   commissionAmount?: number;
+  /** Multi satuan, harga nego, & grosir */
+  unitId?: string;
+  unitName?: string;
+  unitFactorToBase?: number;
+  originalUnitPrice?: number;
+  isNegotiated?: boolean;
+  appliedWholesaleMinQty?: number;
+  allowNego?: boolean;
+  minNegoPrice?: number;
   /** Khusus Percetakan: detail ukuran cetak & bahan */
   printLength?: number;
   printWidth?: number;
@@ -680,6 +741,11 @@ export interface POSSettings {
   onlineOrderRequirePhone?: boolean;
   onlineOrderAllowQris?: boolean;
   onlineOrderAllowPayAtCashier?: boolean;
+  /** Template struk & pengaturan font printer */
+  receiptTemplate?: ReceiptTemplateId;
+  receiptFontSize?: ReceiptFontSize;
+  receiptFontFamily?: ReceiptFontFamily;
+  escposFontMode?: EscPosFontMode;
 }
 
 export type AttendanceStatus = 'hadir' | 'terlambat' | 'pulang';

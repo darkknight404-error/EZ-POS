@@ -46,10 +46,12 @@ import {
   PaymentMethod,
   Product,
   ProductType,
+  ProductUnitOption,
   ProductVariant,
   ShiftSession,
   User,
   UserRole,
+  WholesaleTier,
 } from '../types/pos';
 import {
   compressImageFile,
@@ -490,31 +492,54 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
       'Attribut Varian',
       'Varian',
       'Link Foto',
+      'Harga Nego (Y/N)',
+      'Harga Min Nego',
+      'Multi Satuan (Nama=Rasio:Harga)',
+      'Harga Grosir (MinQty:Harga)',
     ];
+
+    const serializeMultiUnits = (units?: ProductUnitOption[]) => {
+      if (!units || units.length === 0) return '';
+      return units
+        .map((u) => {
+          const ratioStr =
+            u.ratioMode === 'sub' && u.displayRatio && u.displayRatio > 0
+              ? `1/${u.displayRatio}`
+              : String(u.displayRatio || u.baseUnitsPerUnit);
+          return `${u.name}=${ratioStr}:${u.price}`;
+        })
+        .join(';');
+    };
+
+    const serializeWholesaleTiers = (tiers?: WholesaleTier[]) => {
+      if (!tiers || tiers.length === 0) return '';
+      return tiers.map((t) => `${t.minQty}:${t.unitPrice}`).join(';');
+    };
 
     const defaultSamplesByBiz: Record<string, (string | number)[][]> = {
       fnb: [
-        [1, 'PRD001', 'Jahe Madu', 'Y', 'N', 17000, 0, 'N', 0, 0, 'MINUMAN HERBAL', 'PCS', 'Varian', 'Hot', ''],
-        [2, 'PRD001', 'Jahe Madu', 'Y', 'N', 20000, 0, 'N', 0, 0, 'MINUMAN HERBAL', 'PCS', 'Varian', 'Ice', ''],
-        [3, 'PRD002', 'Nasi Goreng Spesial', 'Y', 'N', 28000, 12000, 'Y', 30, 5, 'MAKANAN', 'PORSI', '', '', ''],
+        [1, 'PRD001', 'Jahe Madu', 'Y', 'N', 17000, 0, 'N', 0, 0, 'MINUMAN HERBAL', 'PCS', 'Varian', 'Hot', '', 'N', '', '', ''],
+        [2, 'PRD001', 'Jahe Madu', 'Y', 'N', 20000, 0, 'N', 0, 0, 'MINUMAN HERBAL', 'PCS', 'Varian', 'Ice', '', 'N', '', '', ''],
+        [3, 'PRD002', 'Nasi Goreng Spesial', 'Y', 'N', 28000, 12000, 'Y', 30, 5, 'MAKANAN', 'PORSI', '', '', '', 'N', '', '', ''],
       ],
       retail: [
-        [1, 'RTL001', 'Kemeja Linen Polos', 'Y', 'N', 165000, 95000, 'Y', 25, 5, 'ATASAN', 'PCS', 'Ukuran', 'M', ''],
-        [2, 'RTL001', 'Kemeja Linen Polos', 'Y', 'N', 175000, 95000, 'Y', 25, 5, 'ATASAN', 'PCS', 'Ukuran', 'L', ''],
-        [3, 'RTL002', 'Parfum Vanilla', 'Y', 'N', 85000, 35000, 'Y', 40, 5, 'PARFUM & KOSMETIK', 'BOTOL', 'Ukuran', '30ml', ''],
+        [1, 'RTL001', 'Kemeja Linen Polos', 'Y', 'N', 165000, 95000, 'Y', 25, 5, 'ATASAN', 'PCS', 'Ukuran', 'M', '', 'Y', 145000, '', '3:150000;10:135000'],
+        [2, 'RTL001', 'Kemeja Linen Polos', 'Y', 'N', 175000, 95000, 'Y', 25, 5, 'ATASAN', 'PCS', 'Ukuran', 'L', '', 'Y', 155000, '', ''],
+        [3, 'RTL002', 'Parfum Vanilla', 'Y', 'N', 85000, 35000, 'Y', 40, 5, 'PARFUM & KOSMETIK', 'BOTOL', 'Ukuran', '30ml', '', 'N', '', '', ''],
       ],
       toko_umum: [
-        [1, 'TKU001', 'Air Mineral 600ml', 'Y', 'N', 4000, 2500, 'Y', 100, 12, 'MINUMAN', 'BOTOL', '', '', ''],
-        [2, 'TKU002', 'Tisu Wajah 250s', 'Y', 'N', 15000, 10500, 'Y', 40, 6, 'KEBUTUHAN HARIAN', 'PACK', '', '', ''],
+        [1, 'TKU001', 'Air Mineral 600ml', 'Y', 'N', 4000, 2500, 'Y', 100, 12, 'MINUMAN', 'BOTOL', '', '', '', 'N', '', 'Dus=24:72000', '6:3500;12:3200'],
+        [2, 'TKU002', 'Rokok Filter 15', 'Y', 'N', 27000, 23000, 'Y', 10, 2, 'ROKOK', 'BUNGKUS', '', '', '', 'N', '', 'Batang=1/15:2000;Slop=10:255000', '3:26000'],
+        [3, 'TKU003', 'Tisu Wajah 250s', 'Y', 'N', 15000, 10500, 'Y', 40, 6, 'KEBUTUHAN HARIAN', 'PACK', '', '', '', 'Y', 12000, '', '5:13500'],
       ],
       jasa: [
-        [1, 'JSA001', 'Cuci Mobil Hidrolik', 'Y', 'N', 55000, 10000, 'N', 0, 0, 'DOORSMEER / CUCI', 'UNIT', '', '', ''],
-        [2, 'JSA002', 'Pangkas Rambut + Cuci', 'Y', 'N', 35000, 5000, 'N', 0, 0, 'PANGKAS RAMBUT', 'SESI', '', '', ''],
+        [1, 'JSA001', 'Cuci Mobil Hidrolik', 'Y', 'N', 55000, 10000, 'N', 0, 0, 'DOORSMEER / CUCI', 'UNIT', '', '', '', 'N', '', '', ''],
+        [2, 'JSA002', 'Pangkas Rambut + Cuci', 'Y', 'N', 35000, 5000, 'N', 0, 0, 'PANGKAS RAMBUT', 'SESI', '', '', '', 'N', '', '', ''],
       ],
       percetakan: [
-        [1, 'PRT001', 'Cetak Spanduk Outdoor', 'Y', 'N', 25000, 12000, 'Y', 120, 15, 'SPANDUK & BANNER', 'm²', 'Bahan', 'Flexi 280gr (Standar)', ''],
-        [2, 'PRT001', 'Cetak Spanduk Outdoor', 'Y', 'N', 35000, 16000, 'Y', 85, 10, 'SPANDUK & BANNER', 'm²', 'Bahan', 'Flexi 340gr (Tebal)', ''],
-        [3, 'PRT002', 'Cetak Stiker Vinyl', 'Y', 'N', 65000, 28000, 'Y', 50, 8, 'STIKER & LABEL', 'm²', 'Bahan', 'Vinyl Glossy', ''],
+        [1, 'PRT001', 'Cetak Spanduk Outdoor', 'Y', 'N', 25000, 12000, 'Y', 120, 15, 'SPANDUK & BANNER', 'm²', 'Bahan', 'Flexi 280gr (Standar)', '', 'Y', 20000, '', ''],
+        [2, 'PRT001', 'Cetak Spanduk Outdoor', 'Y', 'N', 35000, 16000, 'Y', 85, 10, 'SPANDUK & BANNER', 'm²', 'Bahan', 'Flexi 340gr (Tebal)', '', 'Y', 28000, '', ''],
+        [3, 'PRT002', 'Cetak Stiker Vinyl', 'Y', 'N', 65000, 28000, 'Y', 50, 8, 'STIKER & LABEL', 'm²', 'Bahan', 'Vinyl Glossy', '', 'N', '', '', ''],
       ],
     };
 
@@ -522,6 +547,10 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
     if (state.products.length > 0) {
       let rowNum = 1;
       for (const p of state.products.slice(0, 25)) {
+        const negoFlag = p.allowNego ? 'Y' : 'N';
+        const minNegoVal = p.minNegoPrice && p.minNegoPrice > 0 ? p.minNegoPrice : '';
+        const multiStr = serializeMultiUnits(p.multiUnits);
+        const wholesaleStr = serializeWholesaleTiers(p.wholesaleTiers);
         if (p.variants && p.variants.length > 0) {
           p.variants.forEach((v, vIdx) => {
             existingRows.push([
@@ -540,6 +569,10 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
               p.variantAttributeName || 'Varian',
               v.name,
               vIdx === 0 && p.image && !p.image.startsWith('data:') ? p.image : '',
+              vIdx === 0 ? negoFlag : '',
+              vIdx === 0 ? minNegoVal : '',
+              vIdx === 0 ? multiStr : '',
+              vIdx === 0 ? wholesaleStr : '',
             ]);
           });
         } else {
@@ -559,6 +592,10 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
             p.variantAttributeName || '',
             '',
             p.image && !p.image.startsWith('data:') ? p.image : '',
+            negoFlag,
+            minNegoVal,
+            multiStr,
+            wholesaleStr,
           ]);
         }
       }
@@ -587,6 +624,10 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
       { wch: 16 }, // Attribut Varian
       { wch: 18 }, // Varian
       { wch: 32 }, // Link Foto
+      { wch: 16 }, // Harga Nego (Y/N)
+      { wch: 16 }, // Harga Min Nego
+      { wch: 34 }, // Multi Satuan
+      { wch: 28 }, // Harga Grosir
     ];
     XLSX.utils.book_append_sheet(wb, wsTemplate, 'Template Produk');
 
@@ -603,18 +644,22 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
       ['Stok', 'OPSIONAL', 'Jumlah stok awal (berlaku jika Barang distok = Y).', '50'],
       ['Minimum stok', 'OPSIONAL', 'Batas minimum stok untuk peringatan stok menipis.', '5'],
       ['Kategori', 'OPSIONAL', 'Nama kategori produk di POS. Default: Umum.', 'MINUMAN HERBAL'],
-      ['Unit', 'OPSIONAL', 'Satuan produk (PCS, CUP, BOTOL, PORSI, KG). Default: PCS.', 'PCS'],
+      ['Unit', 'OPSIONAL', 'Satuan utama stok produk (PCS, BUNGKUS, BOTOL, PORSI, KG). Default: PCS.', 'BUNGKUS'],
       ['Attribut Varian', 'OPSIONAL', 'Label kelompok varian jika produk memiliki varian (misal: Varian, Ukuran, Warna).', 'Varian'],
       ['Varian', 'OPSIONAL', 'Nama pilihan varian untuk baris ini (misal: Hot, Ice, S, M, L).', 'Hot'],
       ['Link Foto', 'OPSIONAL', 'URL link gambar produk (https://...). Untuk produk bervarian, cukup isi Link Foto di salah satu baris varian saja.', 'https://.../foto.jpg'],
+      ['Harga Nego (Y/N)', 'OPSIONAL', 'Isi Y agar kasir bisa menegosiasikan harga produk ini di keranjang POS.', 'Y'],
+      ['Harga Min Nego', 'OPSIONAL', 'Batas harga terendah yang diizinkan saat nego (angka tanpa Rp/titik).', '14000'],
+      ['Multi Satuan (Nama=Rasio:Harga)', 'OPSIONAL', 'Pisahkan dengan titik koma (;). Gunakan 1/X untuk pecahan satuan lebih kecil (misal 1 bungkus = 15 batang), atau angka bulat untuk satuan lebih besar (misal 1 slop = 10 bungkus).', 'Batang=1/15:2000;Slop=10:255000'],
+      ['Harga Grosir (MinQty:Harga)', 'OPSIONAL', 'Daftar harga grosir bertingkat dipisahkan titik koma (;). Format: MinimalQty:HargaPerSatuan.', '3:26000;10:24000'],
     ];
     const wsGuide = XLSX.utils.aoa_to_sheet(guideRows);
-    wsGuide['!cols'] = [{ wch: 24 }, { wch: 14 }, { wch: 70 }, { wch: 28 }];
+    wsGuide['!cols'] = [{ wch: 30 }, { wch: 14 }, { wch: 76 }, { wch: 34 }];
     XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan Pengisian');
 
     XLSX.writeFile(wb, 'Template-Produk-EZPOS.xlsx');
     notify(
-      'Template Excel (.xlsx) 15 kolom berhasil diunduh. Cek sheet Panduan Pengisian untuk detail.',
+      'Template Excel (.xlsx) 19 kolom berhasil diunduh (termasuk Nego, Multi Satuan & Grosir).',
       'success'
     );
   };
@@ -698,6 +743,79 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
       const colVarAttr = findCol(['attribut varian', 'atribut varian', 'attribut', 'atribut'], 12);
       const colVariant = findCol(['varian', 'nama varian', 'variant'], 13, ['attribut', 'atribut']);
       const colPhoto = findCol(['link foto', 'url foto', 'foto', 'image', 'gambar'], 14);
+      const colAllowNego = findCol(['harga nego y n', 'harga nego', 'nego'], -1, ['min']);
+      const colMinNego = findCol(['harga min nego', 'min nego'], -1);
+      const colMultiUnits = findCol(['multi satuan', 'satuan tambahan'], -1);
+      const colWholesale = findCol(['harga grosir', 'grosir'], -1);
+
+      const parseMultiUnitsCell = (raw: string): ProductUnitOption[] | undefined => {
+        if (!raw.trim()) return undefined;
+        const parsed: ProductUnitOption[] = [];
+        for (const chunk of raw.split(';')) {
+          const part = chunk.trim();
+          if (!part) continue;
+          const eqIdx = part.indexOf('=');
+          const colonIdx = part.indexOf(':', eqIdx >= 0 ? eqIdx + 1 : 0);
+          if (eqIdx <= 0 || colonIdx <= eqIdx + 1) continue;
+          const name = part.slice(0, eqIdx).trim();
+          const ratioToken = part.slice(eqIdx + 1, colonIdx).trim();
+          const priceVal = Math.max(0, Math.round(parseNumCell(part.slice(colonIdx + 1))));
+          if (!name || priceVal <= 0) continue;
+          let ratioMode: 'sub' | 'super' = 'super';
+          let displayRatio = 1;
+          let baseUnitsPerUnit = 1;
+          if (ratioToken.includes('/')) {
+            const [numS, denS] = ratioToken.split('/');
+            const num = parseNumCell(numS) || 1;
+            const den = parseNumCell(denS);
+            if (den > 0) {
+              ratioMode = num < den ? 'sub' : 'super';
+              displayRatio = num < den ? den / num : num / den;
+              baseUnitsPerUnit = Number((num / den).toFixed(6));
+            }
+          } else {
+            const factor = parseNumCell(ratioToken);
+            if (factor > 0) {
+              if (factor < 1) {
+                ratioMode = 'sub';
+                displayRatio = Math.round((1 / factor) * 1000) / 1000;
+                baseUnitsPerUnit = factor;
+              } else {
+                ratioMode = 'super';
+                displayRatio = factor;
+                baseUnitsPerUnit = factor;
+              }
+            }
+          }
+          if (baseUnitsPerUnit > 0) {
+            parsed.push({
+              id: uid('unit'),
+              name,
+              ratioMode,
+              displayRatio,
+              baseUnitsPerUnit,
+              price: priceVal,
+            });
+          }
+        }
+        return parsed.length > 0 ? parsed : undefined;
+      };
+
+      const parseWholesaleCell = (raw: string): WholesaleTier[] | undefined => {
+        if (!raw.trim()) return undefined;
+        const parsed: WholesaleTier[] = [];
+        for (const chunk of raw.split(';')) {
+          const part = chunk.trim();
+          if (!part) continue;
+          const [qtyS, priceS] = part.split(':');
+          const minQty = Math.max(2, Math.round(parseNumCell(qtyS)));
+          const unitPrice = Math.max(0, Math.round(parseNumCell(priceS)));
+          if (minQty >= 2 && unitPrice > 0) {
+            parsed.push({ id: uid('ws'), minQty, unitPrice });
+          }
+        }
+        return parsed.length > 0 ? parsed.sort((a, b) => a.minQty - b.minQty) : undefined;
+      };
 
       const parseYN = (val: unknown, defaultVal: boolean): boolean => {
         const s = String(val ?? '').trim().toUpperCase();
@@ -726,6 +844,10 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
         variantAttr: string;
         variantName: string;
         photoUrl: string;
+        rawAllowNego?: string;
+        minNegoPrice?: number;
+        multiUnitsRaw?: string;
+        wholesaleRaw?: string;
       }
 
       const grouped = new Map<string, ParsedImportRow[]>();
@@ -758,6 +880,13 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
         const rawCategory = String(cols[colCat] ?? '').trim();
         const rawUnit = String(cols[colUnit] ?? '').trim();
         const photoUrl = colPhoto >= 0 ? String(cols[colPhoto] ?? '').trim() : '';
+        const rawAllowNego = colAllowNego >= 0 ? String(cols[colAllowNego] ?? '').trim() : '';
+        const minNegoPrice =
+          colMinNego >= 0 && String(cols[colMinNego] ?? '').trim()
+            ? Math.max(0, Math.round(parseNumCell(cols[colMinNego])))
+            : undefined;
+        const multiUnitsRaw = colMultiUnits >= 0 ? String(cols[colMultiUnits] ?? '').trim() : '';
+        const wholesaleRaw = colWholesale >= 0 ? String(cols[colWholesale] ?? '').trim() : '';
 
         const nameLower = name.toLowerCase();
         let groupKey: string;
@@ -787,6 +916,10 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
           variantAttr,
           variantName,
           photoUrl,
+          rawAllowNego,
+          minNegoPrice,
+          multiUnitsRaw,
+          wholesaleRaw,
         });
         grouped.set(groupKey, list);
       }
@@ -842,6 +975,22 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
         const stockCandidate = rowsForProduct.find((r) => r.stock > 0)?.stock ?? first.stock;
         const minStockCandidate =
           rowsForProduct.find((r) => r.minStock > 0)?.minStock ?? first.minStock;
+        const allowNegoRow = rowsForProduct.find((r) => Boolean(r.rawAllowNego));
+        const allowNegoVal =
+          colAllowNego >= 0 && allowNegoRow
+            ? parseYN(allowNegoRow.rawAllowNego, existing?.allowNego || false)
+            : existing?.allowNego;
+        const minNegoVal =
+          rowsForProduct.find((r) => r.minNegoPrice && r.minNegoPrice > 0)?.minNegoPrice ??
+          existing?.minNegoPrice;
+        const multiUnitsRow = rowsForProduct.find((r) => Boolean(r.multiUnitsRaw))?.multiUnitsRaw;
+        const parsedMultiUnits = multiUnitsRow
+          ? parseMultiUnitsCell(multiUnitsRow)
+          : existing?.multiUnits;
+        const wholesaleRow = rowsForProduct.find((r) => Boolean(r.wholesaleRaw))?.wholesaleRaw;
+        const parsedWholesale = wholesaleRow
+          ? parseWholesaleCell(wholesaleRow)
+          : existing?.wholesaleTiers;
 
         upsertProduct({
           id: existing?.id || `prd_${sku}`,
@@ -873,6 +1022,10 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
           commissionEnabled: existing?.commissionEnabled,
           commissionType: existing?.commissionType,
           commissionValue: existing?.commissionValue,
+          allowNego: allowNegoVal,
+          minNegoPrice: allowNegoVal ? minNegoVal : existing?.minNegoPrice,
+          multiUnits: parsedMultiUnits,
+          wholesaleTiers: parsedWholesale,
           businessType: businessFeatures.businessType,
           ...(isPercetakan
             ? {

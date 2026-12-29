@@ -6,6 +6,7 @@ import {
   Download,
   FileText,
   Lock,
+  Package,
   Printer,
   Search,
   User,
@@ -23,8 +24,9 @@ import { computeShiftReportData, exportShiftReportXlsx } from '../utils/shiftRep
 import { SalesSummarySheet, triggerSalesSummaryPrint } from './SalesSummarySheet';
 import { ShiftDetailPanel } from './ShiftDetailPanel';
 import { ShiftReportModal } from './ShiftReportModal';
+import { StockCardReport } from './StockCardReport';
 
-type ReportTab = 'summary' | 'shifts' | 'logs';
+type ReportTab = 'summary' | 'shifts' | 'stock' | 'logs';
 
 function toInputDate(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -253,6 +255,7 @@ export const ReportsView: React.FC = () => {
             [
               { id: 'summary', label: 'Ringkasan Penjualan', icon: BarChart3 },
               { id: 'shifts', label: 'Laporan Per Shift', icon: Clock },
+              { id: 'stock', label: 'Kartu Stok', icon: Package },
               { id: 'logs', label: 'Log Aktivitas', icon: Activity },
             ] as const
           ).map((t) => {
@@ -275,6 +278,15 @@ export const ReportsView: React.FC = () => {
           })}
         </div>
       </div>
+
+      {tab === 'stock' && (
+        <StockCardReport
+          startDate={startDate}
+          endDate={endDate}
+          onChangeStartDate={setStartDate}
+          onChangeEndDate={setEndDate}
+        />
+      )}
 
       {tab === 'summary' && (
         <div className="space-y-5">

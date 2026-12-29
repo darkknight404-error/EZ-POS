@@ -83,6 +83,8 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
     removeCartItem,
     updateCartItemNote,
     updateCartItemDiscount,
+    updateCartItemNegotiatedPrice,
+    updateCartItemUnit,
     updateCartItemVariant,
     updateCartItemModifiers,
     setCartItemCommissionEmployee,
@@ -123,6 +125,7 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
   const [noteBuffer, setNoteBuffer] = useState('');
   const [itemDiscType, setItemDiscType] = useState<DiscountType>('percent');
   const [itemDiscVal, setItemDiscVal] = useState('');
+  const [negoInput, setNegoInput] = useState('');
   const [showBillSummary, setShowBillSummary] = useState(false);
 
   // Horizontal swipe-left state to remove entire item line
@@ -237,6 +240,7 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
     setExpandedLineId(item.lineId);
     setShowItemDiscount(false);
     setNoteBuffer(item.note || '');
+    setNegoInput(String(item.unitPrice));
     setItemDiscType(item.discountType || 'percent');
     setItemDiscVal(item.discountValue && item.discountValue > 0 ? String(item.discountValue) : '');
   };
@@ -1244,6 +1248,9 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
               } else if (item.variantName) {
                 subParts.push(item.variantName);
               }
+              if (item.unitName) {
+                subParts.push(item.unitName);
+              }
               if (item.modifiers && item.modifiers.length > 0) {
                 subParts.push(
                   item.modifiers.map((m) => `+${formatModifierLabel(m)}`).join(', ')
@@ -1312,6 +1319,16 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
                           {item.isPointReward && (
                             <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
                               -{item.pointsCost || 0} Poin
+                            </span>
+                          )}
+                          {item.isNegotiated && !item.isPromoGift && !item.isPointReward && (
+                            <span className="rounded bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
+                              Nego
+                            </span>
+                          )}
+                          {!item.isNegotiated && item.appliedWholesaleMinQty && !item.isPromoGift && !item.isPointReward && (
+                            <span className="rounded bg-indigo-100 text-indigo-700 px-1.5 py-0.5 text-[10px] font-bold shrink-0">
+                              Grosir ≥{item.appliedWholesaleMinQty}
                             </span>
                           )}
                         </div>
@@ -1738,6 +1755,97 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
                           Simpan
                         </button>
                       </div>
+
+                      {/* Multi-Unit Switcher */}
+                      {productObj?.multiUnits && productObj.multiUnits.length > 0 && (
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-bold text-slate-600">Satuan Jual</span>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => updateCartItemUnit(item.lineId, null)}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                                !item.unitId
+                                  ? 'bg-[#1d5bd6] text-white border-[#1d5bd6]'
+                                  : 'bg-white text-slate-700 border-blue-200/70 hover:border-[#1d5bd6]'
+                              }`}
+                            >
+                              {productObj.unit || 'Utama'}
+                            </button>
+                            {productObj.multiUnits.map((u) => (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => updateCartItemUnit(item.lineId, u.id)}
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                                  item.unitId === u.id
+                                    ? 'bg-[#1d5bd6] text-white border-[#1d5bd6]'
+                                    : 'bg-white text-slate-700 border-blue-200/70 hover:border-[#1d5bd6]'
+                                }`}
+                              >
+                                {u.name} ({formatRupiah(u.price)})
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Harga Nego */}
+                      {(item.allowNego || productObj?.allowNego) && !item.isPointReward && !item.isPromoGift && (
+                        <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 p-2 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-amber-800">
+                              Harga Nego / {item.unitName || productObj?.unit || 'pcs'}
+                            </span>
+                            {(item.minNegoPrice || productObj?.minNegoPrice) ? (
+                              <span className="text-[10px] font-mono-num text-amber-700">
+                                Min:{' '}
+                                {formatRupiah(
+                                  item.minNegoPrice ??
+                                    (productObj?.minNegoPrice
+                                      ? item.unitFactorToBase
+                                        ? Math.round(productObj.minNegoPrice * item.unitFactorToBase)
+                                        : productObj.minNegoPrice
+                                      : 0)
+                                )}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              value={negoInput}
+                              onChange={(e) => setNegoInput(e.target.value)}
+                              placeholder={String(item.unitPrice)}
+                              className="flex-1 min-w-0 rounded-lg border border-amber-200 bg-white px-2.5 py-1.5 text-xs font-mono-num focus:border-amber-500 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const parsed = Number(negoInput);
+                                if (!Number.isFinite(parsed) || parsed < 0) return;
+                                updateCartItemNegotiatedPrice(item.lineId, parsed);
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0"
+                            >
+                              Terapkan
+                            </button>
+                            {item.isNegotiated && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateCartItemNegotiatedPrice(item.lineId, null);
+                                  setNegoInput(String(item.originalUnitPrice ?? item.unitPrice));
+                                }}
+                                className="px-2 py-1.5 rounded-lg border border-amber-300 bg-white text-amber-800 text-[11px] font-bold shrink-0"
+                              >
+                                Normal
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {/* Product Discount Toggle Button + Collapsible Editor */}
                       {canGiveDiscount && (
@@ -2890,13 +2998,12 @@ export const BillPanel: React.FC<BillPanelProps> = ({ onOpenPayment, onPrintPreB
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      const merged = mergeOnlineOrderIntoTableBill(
+                                      mergeOnlineOrderIntoTableBill(
                                         ord.id,
-                                        conflictBill.id
+                                        conflictBill.id,
+                                        ord,
+                                        true
                                       );
-                                      if (merged) {
-                                        loadOrderToDraft(merged.id);
-                                      }
                                     }}
                                     className="rounded-lg bg-[#1d5bd6] hover:bg-[#1749b0] text-white px-2.5 py-1.5 text-[11px] font-bold transition"
                                   >

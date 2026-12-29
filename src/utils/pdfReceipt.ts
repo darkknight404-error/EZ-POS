@@ -111,9 +111,22 @@ export async function createThermalReceiptPDFFile(
   isPreBill = false
 ): Promise<{ file: File; blob: Blob; filename: string }> {
   const widthPx = paperSize === '80mm' ? 576 : 384;
-  const pad = 20;
+  const tpl = settings.receiptTemplate || 'classic';
+  const fontSize = settings.receiptFontSize || 'normal';
+  const fontFamily = settings.receiptFontFamily || 'mono';
+  const isCompact = tpl === 'compact';
+  const isModern = tpl === 'modern';
+  const isWarung = tpl === 'warung';
+  const fontCss =
+    fontFamily === 'sans'
+      ? 'sans-serif'
+      : fontFamily === 'serif'
+      ? 'serif'
+      : 'monospace';
+  const basePx = fontSize === 'small' ? 12 : fontSize === 'large' ? 15 : 13;
+  const pad = isCompact ? 14 : 20;
   const contentW = widthPx - pad * 2;
-  const lineH = 22;
+  const lineH = isCompact ? Math.max(17, basePx + 5) : basePx + 9;
 
   const hasQris =
     !isPreBill &&
@@ -194,17 +207,18 @@ export async function createThermalReceiptPDFFile(
   };
   const drawDashedLine = () => {
     ctx.save();
-    ctx.strokeStyle = '#64748b';
-    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = isModern ? '#0f172a' : '#64748b';
+    ctx.lineWidth = isModern ? 2 : 1;
+    ctx.setLineDash(isModern ? [] : isCompact ? [2, 3] : [4, 4]);
     ctx.beginPath();
     ctx.moveTo(pad, y - 8);
     ctx.lineTo(widthPx - pad, y - 8);
     ctx.stroke();
     ctx.restore();
-    y += 12;
+    y += isCompact ? 8 : 12;
   };
   const drawRow = (left: string, right: string, bold = false) => {
-    ctx.font = `${bold ? 'bold ' : ''}14px monospace`;
+    ctx.font = `${bold ? 'bold ' : ''}${basePx + (bold ? 1 : 0)}px ${fontCss}`;
     ctx.textAlign = 'left';
     ctx.fillText(left, pad, y);
     ctx.textAlign = 'right';
@@ -213,11 +227,11 @@ export async function createThermalReceiptPDFFile(
   };
   const drawAlignedMeta = (label: string, val: string, boldVal = false) => {
     const colonX = pad + 86;
-    ctx.font = '13px monospace';
+    ctx.font = `${Math.max(11, basePx - 1)}px ${fontCss}`;
     ctx.textAlign = 'left';
     ctx.fillText(label, pad, y);
     ctx.fillText(':', colonX, y);
-    ctx.font = `${boldVal ? 'bold ' : ''}13px monospace`;
+    ctx.font = `${boldVal ? 'bold ' : ''}${Math.max(11, basePx - 1)}px ${fontCss}`;
     ctx.fillText(val, colonX + 12, y);
     y += lineH;
   };
@@ -227,11 +241,15 @@ export async function createThermalReceiptPDFFile(
     y += logoBox.h + 8;
   }
 
-  centerText(settings.outletName || 'EZ POS', 'bold 18px sans-serif', 24);
-  for (const al of addrLines) centerText(al, '12px sans-serif', 17);
-  if (settings.outletPhone) centerText(`Telp: ${settings.outletPhone}`, '12px sans-serif', 18);
+  centerText(settings.outletName || 'EZ POS', `bold ${basePx + 5}px ${fontCss}`, lineH + 4);
+  if (!isCompact) {
+    for (const al of addrLines) centerText(al, `${Math.max(10, basePx - 1)}px ${fontCss}`, lineH - 4);
+  }
+  if (settings.outletPhone) {
+    centerText(`Telp: ${settings.outletPhone}`, `${Math.max(10, basePx - 1)}px ${fontCss}`, lineH - 3);
+  }
   if (isPreBill) {
-    centerText('*** TAGIHAN / PRE-BILL ***', 'bold 13px monospace', 22);
+    centerText('*** TAGIHAN / PRE-BILL ***', `bold ${basePx}px ${fontCss}`, lineH);
   }
   drawDashedLine();
 
@@ -286,31 +304,48 @@ export async function createThermalReceiptPDFFile(
             .join(', ')})`
         : '';
     const specTxt = formatPrintSpecSummary(item);
-    const title = `${item.name}${!specTxt && item.variantName ? ` (${item.variantName})` : ''}${modTxt}`;
+    const unitTxt = item.unitName ? ` [${item.unitName}]` : '';
+    const title = `${item.name}${!specTxt && item.variantName ? ` (${item.variantName})` : ''}${unitTxt}${modTxt}`;
     const wrappedTitle = wrapTextLines(ctx, title, contentW);
-    ctx.font = 'bold 14px sans-serif';
+    ctx.font = `bold ${basePx + 1}px ${fontCss}`;
     ctx.textAlign = 'left';
     for (const wt of wrappedTitle) {
       ctx.fillText(wt, pad, y);
-      y += 18;
+      y += lineH - 4;
     }
     if (specTxt) {
-      ctx.font = '12px sans-serif';
+      ctx.font = `${Math.max(10, basePx - 1)}px ${fontCss}`;
       ctx.textAlign = 'left';
       const specWrapped = wrapTextLines(ctx, specTxt, contentW - 4);
       for (const sw of specWrapped) {
         ctx.fillText(`  ${sw}`, pad, y);
-        y += 17;
+        y += lineH - 5;
       }
     }
+    const priceTag = item.isNegotiated
+      ? ' [NEGO]'
+      : item.appliedWholesaleMinQty
+      ? ' [GROSIR]'
+      : '';
     drawRow(
       item.isPointReward
         ? `${item.qty}x Hadiah Poin (-${item.pointsCost || 0} pts)`
         : item.isPromoGift
         ? `${item.qty}x Promo Gratis`
-        : `${item.qty} x ${formatRupiah(item.unitPrice)}`,
+        : `${item.qty}${item.unitName ? ` ${item.unitName}` : ''} x ${formatRupiah(item.unitPrice)}${priceTag}`,
       item.isPointReward || item.isPromoGift ? 'Gratis' : formatRupiah(lineNet)
     );
+    const origPrice = item.originalUnitPrice || item.unitPrice;
+    const savedFromPrice =
+      !item.isPointReward && !item.isPromoGift && origPrice > item.unitPrice
+        ? (origPrice - item.unitPrice) * item.qty
+        : 0;
+    if (savedFromPrice > 0 && (isWarung || item.isNegotiated)) {
+      drawRow(
+        item.isNegotiated ? '  Harga Normal/Hemat' : '  Hemat Grosir',
+        `-${formatRupiah(savedFromPrice)}`
+      );
+    }
     if (lineDisc > 0) {
       drawRow('  Diskon Item', `-${formatRupiah(lineDisc)}`);
     }
@@ -337,6 +372,22 @@ export async function createThermalReceiptPDFFile(
   if (order.serviceAmount > 0) drawRow(`Service (${settings.servicePercent}%)`, formatRupiah(order.serviceAmount));
   if (order.taxAmount > 0) drawRow(`Pajak (${settings.taxPercent}%)`, formatRupiah(order.taxAmount));
   drawRow('TOTAL', formatRupiah(order.total), true);
+  if (isWarung) {
+    const totalSave =
+      order.items.reduce((acc, it) => {
+        const orig = it.originalUnitPrice || it.unitPrice;
+        const diff =
+          !it.isPointReward && !it.isPromoGift && orig > it.unitPrice
+            ? (orig - it.unitPrice) * it.qty
+            : 0;
+        return acc + diff + calcCartLineDiscount(it);
+      }, 0) +
+      (order.discountAmount || 0) +
+      (order.promoDiscountAmount || 0);
+    if (totalSave > 0) {
+      drawRow('TOTAL HEMAT', formatRupiah(totalSave), true);
+    }
+  }
 
   const paidTotal = getOrderPaidTotal(order);
   const remainingBalance = getOrderRemainingBalance(order);

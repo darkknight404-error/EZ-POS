@@ -154,6 +154,7 @@ export interface SyncableOutletState {
   closingBooks: unknown[];
   stockPurchases: unknown[];
   stockOpnames: unknown[];
+  stockMovements?: unknown[];
   printerAreas: unknown[];
   tenantPrintJobs: unknown[];
   attendanceRecords: unknown[];
@@ -199,6 +200,7 @@ export function buildSectionPayloads(
     stock_movements: {
       stockPurchases: sanitizeForFirestore(state.stockPurchases.slice(0, 250)),
       stockOpnames: sanitizeForFirestore(state.stockOpnames.slice(0, 250)),
+      stockMovements: sanitizeForFirestore((state.stockMovements || []).slice(0, 350)),
     },
     attendance: {
       // Drop inline selfie photos in cloud array to avoid 1MB doc overflow

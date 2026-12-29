@@ -10,13 +10,15 @@ import {
   Product,
   ProductModifier,
   ProductType,
+  ProductUnitOption,
   ProductVariant,
   RecipeItem,
+  WholesaleTier,
 } from '../types/pos';
 import { getBusinessFeatures } from '../utils/businessMode';
 import { compressImageFile, formatRupiah, uid } from '../utils/format';
 import { applyPriceCategoryRule } from '../utils/pricing';
-import { getProductType } from '../utils/stock';
+import { getProductType, getUnitFactorToBase } from '../utils/stock';
 
 const DEFAULT_CATEGORIES_BY_BUSINESS: Record<string, string[]> = {
   fnb: ['Makanan', 'Minuman', 'Snack', 'Tambahan'],
@@ -81,6 +83,10 @@ function buildEditableProduct(
       printDefaultWidth: prod.printDefaultWidth ?? 1,
       printMinAreaM2: prod.printMinAreaM2 ?? 0,
       printTiers: prod.printTiers ? prod.printTiers.map((t) => ({ ...t })) : [],
+      allowNego: Boolean(prod.allowNego),
+      minNegoPrice: prod.minNegoPrice ?? 0,
+      multiUnits: prod.multiUnits ? prod.multiUnits.map((u) => ({ ...u })) : [],
+      wholesaleTiers: prod.wholesaleTiers ? prod.wholesaleTiers.map((t) => ({ ...t })) : [],
       ...(prod.categoryPrices ? { categoryPrices: { ...prod.categoryPrices } } : {}),
     };
   }
@@ -118,6 +124,10 @@ function buildEditableProduct(
     printDefaultWidth: 1,
     printMinAreaM2: 0,
     printTiers: [],
+    allowNego: false,
+    minNegoPrice: 0,
+    multiUnits: [],
+    wholesaleTiers: [],
   };
 }
 
@@ -255,6 +265,37 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
           ) / 100
         : undefined;
 
+    const cleanMultiUnits: ProductUnitOption[] = (editingProduct.multiUnits || [])
+      .filter((u) => u.name.trim())
+      .map((u) => {
+        const mode: 'sub' | 'super' = u.ratioMode === 'super' ? 'super' : 'sub';
+        const ratio = Math.max(1, Number(u.displayRatio) || 1);
+        const factor = mode === 'sub' ? 1 / ratio : ratio;
+        return {
+          id: u.id || uid('unit'),
+          name: u.name.trim(),
+          ratioMode: mode,
+          displayRatio: ratio,
+          baseUnitsPerUnit: Math.round(factor * 1000000) / 1000000,
+          price: Math.max(0, Math.round(Number(u.price) || 0)),
+          ...(u.cost !== undefined && Number(u.cost) > 0
+            ? { cost: Math.round(Number(u.cost) || 0) }
+            : {}),
+          ...(u.sku?.trim() ? { sku: u.sku.trim() } : {}),
+        };
+      });
+
+    const cleanWholesaleTiers: WholesaleTier[] = (editingProduct.wholesaleTiers || [])
+      .filter((t) => Number(t.minQty) > 0 && Number(t.unitPrice) >= 0)
+      .map((t) => ({
+        id: t.id || uid('ws'),
+        minQty: Math.max(1, Math.round(Number(t.minQty) || 1)),
+        unitPrice: Math.max(0, Math.round(Number(t.unitPrice) || 0)),
+        ...(t.label?.trim() ? { label: t.label.trim() } : {}),
+        ...(t.unitId ? { unitId: t.unitId } : {}),
+      }))
+      .sort((a, b) => a.minQty - b.minQty);
+
     upsertProduct({
       ...editingProduct,
       name: editingProduct.name.trim(),
@@ -285,6 +326,13 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
       commissionEnabled: commEnabled,
       commissionType: commType,
       commissionValue: commEnabled ? commVal : 0,
+      allowNego: Boolean(editingProduct.allowNego),
+      minNegoPrice:
+        editingProduct.allowNego && Number(editingProduct.minNegoPrice) > 0
+          ? Math.round(Number(editingProduct.minNegoPrice))
+          : undefined,
+      multiUnits: cleanMultiUnits.length > 0 ? cleanMultiUnits : undefined,
+      wholesaleTiers: cleanWholesaleTiers.length > 0 ? cleanWholesaleTiers : undefined,
       ...(isPercetakan
         ? {
             printPricingMode: editingProduct.printPricingMode || 'fixed',
@@ -2223,6 +2271,374 @@ export const ProductEditorModal: React.FC<ProductEditorModalProps> = ({
                     )
                   }
                   className="p-2 text-red-500"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {/* === Harga Nego === */}
+          <div className="rounded-xl border border-blue-200/70 bg-blue-50/40 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold text-slate-900">Harga Nego</p>
+                <p className="text-[11px] text-slate-500">
+                  Izinkan kasir menawar / mengubah harga jual langsung di keranjang.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editingProduct.allowNego)}
+                  onChange={(e) =>
+                    setEditingProduct((p) => (p ? { ...p, allowNego: e.target.checked } : p))
+                  }
+                  className="w-4 h-4 accent-[#1d5bd6]"
+                />
+                <span className="text-xs font-bold text-slate-700">Aktif</span>
+              </label>
+            </div>
+            {editingProduct.allowNego && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Harga Minimum Nego (Opsional)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={getNumInputVal('minNegoPrice', editingProduct.minNegoPrice, true)}
+                    placeholder="0 = bebas nego"
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setNumInputs((prev) => ({ ...prev, minNegoPrice: raw }));
+                      setEditingProduct((p) =>
+                        p ? { ...p, minNegoPrice: raw === '' ? 0 : Math.max(0, Number(raw) || 0) } : p
+                      );
+                    }}
+                    onBlur={() => clearNumInput('minNegoPrice')}
+                    className="w-full rounded-lg border border-blue-200/75 bg-white px-2.5 py-2 text-xs font-mono-num min-h-[38px]"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 self-end pb-1">
+                  Jika diisi, kasir tidak bisa menego harga di bawah batas ini (per satuan utama).
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* === Produk Multi Satuan === */}
+          <div className="rounded-xl border border-blue-200/70 bg-blue-50/40 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold text-slate-900">
+                  Produk Multi Satuan (Jual Eceran / Grosir Satuan)
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Stok tetap dihitung dalam <strong>{editingProduct.unit || 'satuan utama'}</strong>.
+                  Contoh: 1 bungkus = 15 batang, atau 1 slop = 10 bungkus.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setEditingProduct((p) =>
+                    p
+                      ? {
+                          ...p,
+                          multiUnits: [
+                            ...(p.multiUnits || []),
+                            {
+                              id: uid('unit'),
+                              name: '',
+                              ratioMode: 'sub',
+                              displayRatio: 15,
+                              baseUnitsPerUnit: 1 / 15,
+                              price: Math.round((p.price || 0) / 15),
+                            },
+                          ],
+                        }
+                      : p
+                  )
+                }
+                className="shrink-0 rounded-lg bg-[#1d5bd6] hover:bg-[#1749b0] px-2.5 py-1.5 text-[11px] font-bold text-white"
+              >
+                + Satuan
+              </button>
+            </div>
+
+            {(editingProduct.multiUnits || []).map((u, idx) => {
+              const mode = u.ratioMode === 'super' ? 'super' : 'sub';
+              const ratio = Math.max(1, Number(u.displayRatio) || 1);
+              const baseLabel = editingProduct.unit || 'pcs';
+              return (
+                <div
+                  key={u.id}
+                  className="rounded-lg border border-blue-200/75 bg-white p-2.5 space-y-2"
+                >
+                  <div className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      value={u.name}
+                      onChange={(e) =>
+                        setEditingProduct((p) => {
+                          if (!p) return p;
+                          const copy = [...(p.multiUnits || [])];
+                          copy[idx] = { ...copy[idx], name: e.target.value };
+                          return { ...p, multiUnits: copy };
+                        })
+                      }
+                      placeholder="Nama satuan (Batang / Slop)"
+                      className="col-span-5 sm:col-span-4 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs min-h-[36px]"
+                    />
+                    <select
+                      value={mode}
+                      onChange={(e) => {
+                        const nextMode = e.target.value === 'super' ? 'super' : 'sub';
+                        setEditingProduct((p) => {
+                          if (!p) return p;
+                          const copy = [...(p.multiUnits || [])];
+                          const r = Math.max(1, Number(copy[idx].displayRatio) || 1);
+                          copy[idx] = {
+                            ...copy[idx],
+                            ratioMode: nextMode,
+                            baseUnitsPerUnit: nextMode === 'sub' ? 1 / r : r,
+                          };
+                          return { ...p, multiUnits: copy };
+                        });
+                      }}
+                      className="col-span-4 sm:col-span-4 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold min-h-[36px]"
+                    >
+                      <option value="sub">Lebih kecil ({baseLabel} berisi)</option>
+                      <option value="super">Lebih besar (satuan berisi)</option>
+                    </select>
+                    <input
+                      type="number"
+                      min={1}
+                      step="1"
+                      value={getNumInputVal(`muRatio_${idx}`, u.displayRatio ?? 1)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const r = Math.max(1, Number(raw) || 1);
+                        setNumInputs((prev) => ({ ...prev, [`muRatio_${idx}`]: raw }));
+                        setEditingProduct((p) => {
+                          if (!p) return p;
+                          const copy = [...(p.multiUnits || [])];
+                          const m = copy[idx].ratioMode === 'super' ? 'super' : 'sub';
+                          copy[idx] = {
+                            ...copy[idx],
+                            displayRatio: r,
+                            baseUnitsPerUnit: m === 'sub' ? 1 / r : r,
+                          };
+                          return { ...p, multiUnits: copy };
+                        });
+                      }}
+                      onBlur={() => clearNumInput(`muRatio_${idx}`)}
+                      placeholder="Isi"
+                      className="col-span-2 sm:col-span-3 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono-num min-h-[36px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingProduct((p) =>
+                          p
+                            ? {
+                                ...p,
+                                multiUnits: (p.multiUnits || []).filter((_, i) => i !== idx),
+                              }
+                            : p
+                        )
+                      }
+                      className="col-span-1 p-1.5 text-red-500 flex justify-center"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 items-center">
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        Harga Jual / {u.name || 'satuan'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={getNumInputVal(`muPrice_${idx}`, u.price)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setNumInputs((prev) => ({ ...prev, [`muPrice_${idx}`]: raw }));
+                          setEditingProduct((p) => {
+                            if (!p) return p;
+                            const copy = [...(p.multiUnits || [])];
+                            copy[idx] = { ...copy[idx], price: raw === '' ? 0 : Math.max(0, Number(raw) || 0) };
+                            return { ...p, multiUnits: copy };
+                          });
+                        }}
+                        onBlur={() => clearNumInput(`muPrice_${idx}`)}
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono-num min-h-[34px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                        HPP (Opsional)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={getNumInputVal(`muCost_${idx}`, u.cost, true)}
+                        placeholder={`Otomatis ~${formatRupiah(
+                          Math.round((editingProduct.cost || 0) * getUnitFactorToBase(u))
+                        )}`}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setNumInputs((prev) => ({ ...prev, [`muCost_${idx}`]: raw }));
+                          setEditingProduct((p) => {
+                            if (!p) return p;
+                            const copy = [...(p.multiUnits || [])];
+                            copy[idx] = {
+                              ...copy[idx],
+                              cost: raw === '' ? undefined : Math.max(0, Number(raw) || 0),
+                            };
+                            return { ...p, multiUnits: copy };
+                          });
+                        }}
+                        onBlur={() => clearNumInput(`muCost_${idx}`)}
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono-num min-h-[34px]"
+                      />
+                    </div>
+                    <p className="col-span-2 sm:col-span-1 text-[10px] font-semibold text-[#1d5bd6] bg-blue-50 rounded-lg px-2 py-1.5">
+                      {mode === 'sub'
+                        ? `1 ${baseLabel} = ${ratio} ${u.name || 'satuan'}`
+                        : `1 ${u.name || 'satuan'} = ${ratio} ${baseLabel}`}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* === Harga Grosir Bertingkat === */}
+          <div className="rounded-xl border border-blue-200/70 bg-blue-50/40 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold text-slate-900">Harga Grosir Bertingkat</p>
+                <p className="text-[11px] text-slate-500">
+                  Harga satuan otomatis turun saat jumlah beli mencapai minimal qty.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setEditingProduct((p) =>
+                    p
+                      ? {
+                          ...p,
+                          wholesaleTiers: [
+                            ...(p.wholesaleTiers || []),
+                            {
+                              id: uid('ws'),
+                              minQty: 3,
+                              unitPrice: Math.max(0, Math.round((p.price || 0) * 0.9)),
+                            },
+                          ],
+                        }
+                      : p
+                  )
+                }
+                className="shrink-0 rounded-lg bg-[#1d5bd6] hover:bg-[#1749b0] px-2.5 py-1.5 text-[11px] font-bold text-white"
+              >
+                + Tier Grosir
+              </button>
+            </div>
+
+            {(editingProduct.wholesaleTiers || []).map((t, idx) => (
+              <div
+                key={t.id || idx}
+                className="grid grid-cols-12 gap-2 items-center bg-white border border-blue-200/70 rounded-lg p-2"
+              >
+                <div className="col-span-3">
+                  <label className="block text-[10px] font-semibold text-slate-500">Min Qty</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={getNumInputVal(`wsMin_${idx}`, t.minQty)}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setNumInputs((prev) => ({ ...prev, [`wsMin_${idx}`]: raw }));
+                      setEditingProduct((p) => {
+                        if (!p) return p;
+                        const copy = [...(p.wholesaleTiers || [])];
+                        copy[idx] = { ...copy[idx], minQty: Math.max(1, Number(raw) || 1) };
+                        return { ...p, wholesaleTiers: copy };
+                      });
+                    }}
+                    onBlur={() => clearNumInput(`wsMin_${idx}`)}
+                    className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono-num min-h-[34px]"
+                  />
+                </div>
+                <div className="col-span-4">
+                  <label className="block text-[10px] font-semibold text-slate-500">
+                    Harga Grosir / pcs
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={getNumInputVal(`wsPrice_${idx}`, t.unitPrice)}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setNumInputs((prev) => ({ ...prev, [`wsPrice_${idx}`]: raw }));
+                      setEditingProduct((p) => {
+                        if (!p) return p;
+                        const copy = [...(p.wholesaleTiers || [])];
+                        copy[idx] = {
+                          ...copy[idx],
+                          unitPrice: raw === '' ? 0 : Math.max(0, Number(raw) || 0),
+                        };
+                        return { ...p, wholesaleTiers: copy };
+                      });
+                    }}
+                    onBlur={() => clearNumInput(`wsPrice_${idx}`)}
+                    className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-mono-num min-h-[34px]"
+                  />
+                </div>
+                <div className="col-span-4">
+                  <label className="block text-[10px] font-semibold text-slate-500">Satuan</label>
+                  <select
+                    value={t.unitId || ''}
+                    onChange={(e) =>
+                      setEditingProduct((p) => {
+                        if (!p) return p;
+                        const copy = [...(p.wholesaleTiers || [])];
+                        copy[idx] = { ...copy[idx], unitId: e.target.value || undefined };
+                        return { ...p, wholesaleTiers: copy };
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs min-h-[34px]"
+                  >
+                    <option value="">{editingProduct.unit || 'Utama'}</option>
+                    {(editingProduct.multiUnits || [])
+                      .filter((u) => u.name.trim())
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingProduct((p) =>
+                      p
+                        ? {
+                            ...p,
+                            wholesaleTiers: (p.wholesaleTiers || []).filter((_, i) => i !== idx),
+                          }
+                        : p
+                    )
+                  }
+                  className="col-span-1 pt-4 text-red-500 flex justify-center"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>

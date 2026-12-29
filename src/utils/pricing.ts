@@ -3,7 +3,9 @@ import {
   OrderType,
   PriceCategory,
   Product,
+  ProductUnitOption,
   ProductVariant,
+  WholesaleTier,
 } from '../types/pos';
 import { getOrderTypeOptions } from './businessMode';
 
@@ -138,3 +140,48 @@ export function getDisplayPriceForProduct(
     hasPriceDifference: Boolean(activeCategory && displayPrice !== normalPrice),
   };
 }
+
+export function resolveWholesaleTierPrice(
+  product: Product | undefined,
+  qty: number,
+  normalUnitPrice: number,
+  unitId?: string
+): { unitPrice: number; matchedTier?: WholesaleTier } {
+  const cleanPrice = Math.max(0, Math.round(normalUnitPrice || 0));
+  const cleanQty = Math.max(0, Number(qty) || 0);
+  if (!product || !product.wholesaleTiers || product.wholesaleTiers.length === 0 || cleanQty <= 0) {
+    return { unitPrice: cleanPrice };
+  }
+  const eligible = product.wholesaleTiers
+    .filter((t) => {
+      if (!t || !(t.minQty > 0) || !(t.unitPrice >= 0)) return false;
+      if (unitId) {
+        return t.unitId === unitId;
+      }
+      return !t.unitId;
+    })
+    .sort((a, b) => b.minQty - a.minQty);
+  const matched = eligible.find((t) => cleanQty >= t.minQty);
+  if (!matched) return { unitPrice: cleanPrice };
+  return {
+    unitPrice: Math.max(0, Math.round(matched.unitPrice)),
+    matchedTier: matched,
+  };
+}
+
+export function getUnitBaseSellPrice(
+  product: Product,
+  orderType: string,
+  priceCategories?: PriceCategory[],
+  variantName?: string,
+  unitOption?: ProductUnitOption | null
+): number {
+  if (unitOption) {
+    const variant = variantName
+      ? product.variants?.find((v) => v.name === variantName)
+      : undefined;
+    return Math.max(0, Math.round((unitOption.price || 0) + (variant?.priceDelta || 0)));
+  }
+  return computeProductSellPrice(product, orderType, priceCategories, variantName);
+}
+

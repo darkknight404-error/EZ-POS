@@ -365,20 +365,45 @@ export function buildEscPosOrderReceipt(
   prefsOverride?: BluetoothPrinterPrefs
 ): Uint8Array {
   const prefs = prefsOverride || getBluetoothPrefs();
-  const cols = paperSize === '80mm' ? 48 : 32;
+  const tpl = settings.receiptTemplate || 'classic';
+  const fontMode = settings.escposFontMode || 'font_a';
+  const isCompact = tpl === 'compact';
+  const isModern = tpl === 'modern';
+  const isWarung = tpl === 'warung';
+  const cols =
+    fontMode === 'font_b'
+      ? paperSize === '80mm'
+        ? 64
+        : 42
+      : paperSize === '80mm'
+      ? 48
+      : 32;
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const push = (...bytes: number[]) => chunks.push(new Uint8Array(bytes));
   const text = (str: string) => chunks.push(enc.encode(`${sanitizeAscii(str)}\n`));
-  const sep = () => text('-'.repeat(cols));
+  const sep = (ch?: string) =>
+    text((ch || (isModern ? '=' : isCompact ? '.' : '-')).repeat(cols));
 
   // ESC @ init
   push(0x1b, 0x40);
-  // Center + Bold Double Height
+  // Select thermal font A (standard) or font B (compact/dense)
+  if (fontMode === 'font_b') {
+    push(0x1b, 0x4d, 0x01);
+  } else {
+    push(0x1b, 0x4d, 0x00);
+  }
+  // Center + Bold (+ double height when double_w or modern title)
   push(0x1b, 0x61, 0x01, 0x1b, 0x45, 0x01);
+  if (fontMode === 'double_w' || isModern) {
+    push(0x1d, 0x21, 0x01); // Double height
+  }
   text(settings.outletName || 'EZ POS');
+  if (fontMode === 'double_w' || isModern) {
+    push(0x1d, 0x21, 0x00); // Normal size
+  }
   push(0x1b, 0x45, 0x00);
-  if (settings.outletAddress) text(settings.outletAddress);
+  if (!isCompact && settings.outletAddress) text(settings.outletAddress);
   if (settings.outletPhone) text(`Telp: ${settings.outletPhone}`);
   if (isPreBill) {
     push(0x1b, 0x45, 0x01);
@@ -386,7 +411,7 @@ export function buildEscPosOrderReceipt(
     push(0x1b, 0x45, 0x00);
   }
   push(0x1b, 0x61, 0x00);
-  sep();
+  sep(isModern ? '=' : undefined);
 
   const fmtMeta = (label: string, val: string) => {
     const padded = sanitizeAscii(label).padEnd(9, ' ');
@@ -399,8 +424,10 @@ export function buildEscPosOrderReceipt(
   }
   if (settings.showCashierAndTimeOnReceipt !== false) {
     text(fmtMeta('Waktu', formatDateTime(order.paidAt || order.createdAt)));
-    text(fmtMeta('Kasir', order.cashierName || getOrderStaffLabel(order) || 'Kasir'));
-  } else {
+    if (!isCompact) {
+      text(fmtMeta('Kasir', order.cashierName || getOrderStaffLabel(order) || 'Kasir'));
+    }
+  } else if (!isCompact) {
     text(fmtMeta('Kasir', order.cashierName || 'Kasir'));
   }
   text(
@@ -409,7 +436,9 @@ export function buildEscPosOrderReceipt(
       `${order.orderType}${order.tableName ? ` (${order.tableName})` : ''}`
     )
   );
-  text(fmtMeta('Pelanggan', order.customerName?.trim() || '-'));
+  if (!isCompact || order.customerName?.trim()) {
+    text(fmtMeta('Pelanggan', order.customerName?.trim() || '-'));
+  }
   if (order.spkDeadline) {
     text(fmtMeta('Deadline', order.spkDeadline.replace('T', ' ')));
   }
@@ -428,38 +457,62 @@ export function buildEscPosOrderReceipt(
     sep();
   }
 
+  let totalSavingsWarung = 0;
+
   for (const item of order.items) {
     const lineDisc = calcCartLineDiscount(item);
     const lineNet =
       item.isPointReward || item.isPromoGift
         ? 0
         : Math.max(0, item.unitPrice * item.qty - lineDisc);
+    const origPrice = item.originalUnitPrice || item.unitPrice;
+    const priceDiffSavings =
+      !item.isPointReward && !item.isPromoGift && origPrice > item.unitPrice
+        ? (origPrice - item.unitPrice) * item.qty
+        : 0;
+    totalSavingsWarung += priceDiffSavings + lineDisc;
+
     const modTxt =
       item.modifiers && item.modifiers.length > 0
         ? ` (+${item.modifiers
             .map((m) => (m.qty && m.qty > 1 ? `${m.name} x${m.qty}` : m.name))
             .join(', ')})`
         : '';
+    const unitSuffix = item.unitName ? ` [${item.unitName}]` : '';
     const printSpec = formatPrintSpecSummary(item);
     push(0x1b, 0x45, 0x01);
     text(
-      `${item.name}${!printSpec && item.variantName ? ` [${item.variantName}]` : ''}${modTxt}`
+      `${item.name}${!printSpec && item.variantName ? ` [${item.variantName}]` : ''}${unitSuffix}${modTxt}`
     );
     push(0x1b, 0x45, 0x00);
     if (printSpec) {
       text(`  ${printSpec}`);
     }
+    const priceTag = item.isNegotiated
+      ? ' [NEGO]'
+      : item.appliedWholesaleMinQty
+      ? ' [GROSIR]'
+      : '';
     text(
       padLine(
         item.isPointReward
           ? `${item.qty}x Hadiah (-${item.pointsCost || 0} pts)`
           : item.isPromoGift
           ? `${item.qty}x Promo Gratis`
-          : `${item.qty} x ${formatRupiah(item.unitPrice)}`,
+          : `${item.qty}${item.unitName ? ` ${item.unitName}` : ''} x ${formatRupiah(item.unitPrice)}${priceTag}`,
         item.isPointReward || item.isPromoGift ? 'Gratis' : formatRupiah(lineNet),
         cols
       )
     );
+    if (priceDiffSavings > 0 && (isWarung || item.isNegotiated)) {
+      text(
+        padLine(
+          item.isNegotiated ? '  Harga Normal/Hemat' : '  Hemat Grosir',
+          `-${formatRupiah(priceDiffSavings)}`,
+          cols
+        )
+      );
+    }
     if (lineDisc > 0) {
       text(padLine('  Diskon Item', `-${formatRupiah(lineDisc)}`, cols));
     }
@@ -469,7 +522,9 @@ export function buildEscPosOrderReceipt(
   }
 
   sep();
-  text(padLine('Subtotal', formatRupiah(order.subtotal), cols));
+  if (!isCompact) {
+    text(padLine('Subtotal', formatRupiah(order.subtotal), cols));
+  }
   if ((order.promoDiscountAmount || 0) > 0) {
     text(padLine('Promo', `-${formatRupiah(order.promoDiscountAmount || 0)}`, cols));
   }
@@ -479,9 +534,21 @@ export function buildEscPosOrderReceipt(
   if (order.discountAmount > 0) text(padLine('Diskon', `-${formatRupiah(order.discountAmount)}`, cols));
   if (order.serviceAmount > 0) text(padLine('Service', formatRupiah(order.serviceAmount), cols));
   if (order.taxAmount > 0) text(padLine('Pajak', formatRupiah(order.taxAmount), cols));
+  if (isModern) sep('=');
   push(0x1b, 0x45, 0x01);
+  if (fontMode === 'double_w') {
+    push(0x1d, 0x21, 0x01);
+  }
   text(padLine('TOTAL', formatRupiah(order.total), cols));
+  if (fontMode === 'double_w') {
+    push(0x1d, 0x21, 0x00);
+  }
   push(0x1b, 0x45, 0x00);
+  if (isWarung && totalSavingsWarung + (order.discountAmount || 0) + (order.promoDiscountAmount || 0) > 0) {
+    const grandSave =
+      totalSavingsWarung + (order.discountAmount || 0) + (order.promoDiscountAmount || 0);
+    text(padLine('TOTAL HEMAT', formatRupiah(grandSave), cols));
+  }
 
   const paidTotal = getOrderPaidTotal(order);
   const remainingBalance = getOrderRemainingBalance(order);
@@ -504,7 +571,7 @@ export function buildEscPosOrderReceipt(
     }
   }
 
-  sep();
+  sep(isModern ? '=' : undefined);
   push(0x1b, 0x61, 0x01);
   for (const line of (settings.receiptFooter || 'Terima kasih!').split('\n')) {
     text(line);

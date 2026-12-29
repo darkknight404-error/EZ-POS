@@ -25,8 +25,10 @@ import { getBusinessFeatures } from '../utils/businessMode';
 import { formatRupiah } from '../utils/format';
 import {
   getDisplayPriceForProduct,
+  getUnitBaseSellPrice,
   getVariantSellPrice,
   resolvePriceCategoryForOrderType,
+  resolveWholesaleTierPrice,
 } from '../utils/pricing';
 import {
   calculatePrintAreaM2,
@@ -36,6 +38,7 @@ import {
 } from '../utils/printing';
 import { getProductCardPatternDataUri } from '../utils/productPattern';
 import {
+  formatMultiUnitStock,
   isProductTrackedStock,
   isProductUsingBundle,
   isProductVisibleInPOS,
@@ -295,6 +298,7 @@ export const POSCatalog: React.FC = () => {
   const [variantProduct, setVariantProduct] = useState<Product | null>(null);
   const [printCalcProduct, setPrintCalcProduct] = useState<Product | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string>('');
+  const [selectedUnitId, setSelectedUnitId] = useState<string>('');
   const [selectedModifierCounts, setSelectedModifierCounts] = useState<Record<string, number>>({});
   const [variantNote, setVariantNote] = useState('');
   const [variantQty, setVariantQty] = useState<number>(1);
@@ -381,9 +385,11 @@ export const POSCatalog: React.FC = () => {
     }
     const hasVariants = Boolean(p.variants && p.variants.length > 0);
     const hasModifiers = Boolean(p.modifiers && p.modifiers.length > 0);
-    if (hasVariants || hasModifiers) {
+    const hasMultiUnits = Boolean(p.multiUnits && p.multiUnits.length > 0);
+    if (hasVariants || hasModifiers || hasMultiUnits) {
       setVariantProduct(p);
       setSelectedVariantId(p.variants?.[0]?.id || '');
+      setSelectedUnitId('');
       setSelectedModifierCounts({});
       setVariantNote('');
       setVariantQty(1);
@@ -424,6 +430,9 @@ export const POSCatalog: React.FC = () => {
         };
       });
     const finalQty = Math.max(1, Number(variantQtyInput) || variantQty || 1);
+    const chosenUnit = selectedUnitId
+      ? variantProduct.multiUnits?.find((u) => u.id === selectedUnitId)
+      : undefined;
     addToCart(
       variantProduct,
       v?.name,
@@ -431,7 +440,9 @@ export const POSCatalog: React.FC = () => {
       variantNote.trim(),
       chosenMods,
       finalQty,
-      variantEmployeeId || undefined
+      variantEmployeeId || undefined,
+      undefined,
+      chosenUnit
     );
     setVariantProduct(null);
   };
@@ -1555,10 +1566,13 @@ export const POSCatalog: React.FC = () => {
                       {showStockBadge ? (() => {
                         const dispStock = getDisplayProductStock(p);
                         const stockVal = dispStock.stock;
+                        const hasMultiSub = Boolean(
+                          p.multiUnits && p.multiUnits.length > 0
+                        );
                         const unitSuffix = isPercetakan && p.unit ? ` ${p.unit}` : '';
                         return (
                           <span
-                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold font-mono-num shadow-xs ${
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold font-mono-num shadow-xs max-w-[140px] truncate ${
                               stockVal <= 0
                                 ? 'bg-red-600 text-white'
                                 : stockVal <= (p.minStock ?? 5)
@@ -1568,6 +1582,8 @@ export const POSCatalog: React.FC = () => {
                           >
                             {stockVal <= 0
                               ? `Stok: 0${unitSuffix}`
+                              : hasMultiSub
+                              ? formatMultiUnitStock(p, stockVal)
                               : `Stok ${formatStockWithUnit(stockVal, unitSuffix.trim() || undefined)}`}
                           </span>
                         );
@@ -1673,6 +1689,18 @@ export const POSCatalog: React.FC = () => {
                             <span className="text-[10px] font-bold text-indigo-600 shrink-0">
                               Grosir
                             </span>
+                          ) : p.wholesaleTiers && p.wholesaleTiers.length > 0 ? (
+                            <span className="text-[10px] font-bold text-indigo-600 shrink-0">
+                              Grosir
+                            </span>
+                          ) : p.allowNego ? (
+                            <span className="text-[10px] font-bold text-amber-600 shrink-0">
+                              Nego
+                            </span>
+                          ) : p.multiUnits && p.multiUnits.length > 0 ? (
+                            <span className="text-[10px] font-bold text-[#1d5bd6] shrink-0">
+                              +{p.multiUnits.length} sat
+                            </span>
                           ) : null}
                         </div>
                       </div>
@@ -1692,20 +1720,24 @@ export const POSCatalog: React.FC = () => {
         const selectedVariant = variantProduct.variants?.find(
           (x) => x.id === selectedVariantId
         );
-        const resolvedBasePrice = selectedVariant
-          ? getVariantSellPrice(
-              variantProduct,
-              selectedVariant,
-              draft.orderType,
-              state.settings.priceCategories
-            )
-          : getDisplayPriceForProduct(
-              variantProduct,
-              draft.orderType,
-              state.settings.priceCategories
-            ).displayPrice;
+        const selectedUnitOpt = selectedUnitId
+          ? variantProduct.multiUnits?.find((u) => u.id === selectedUnitId)
+          : undefined;
+        const resolvedBasePrice = getUnitBaseSellPrice(
+          variantProduct,
+          draft.orderType,
+          state.settings.priceCategories,
+          selectedVariant?.name,
+          selectedUnitOpt
+        );
+        const wsRes = resolveWholesaleTierPrice(
+          variantProduct,
+          variantQty,
+          resolvedBasePrice,
+          selectedUnitOpt?.id
+        );
         const unitPrice =
-          resolvedBasePrice +
+          wsRes.unitPrice +
           (variantProduct.modifiers || []).reduce(
             (s, m) => s + (m.price || 0) * (selectedModifierCounts[m.id] || 0),
             0
@@ -1735,6 +1767,72 @@ export const POSCatalog: React.FC = () => {
 
               {/* Scrollable Middle Options */}
               <div className="p-4 space-y-3.5 overflow-y-auto pos-scroll flex-1 min-h-0">
+                {variantProduct.multiUnits && variantProduct.multiUnits.length > 0 && (
+                  <div>
+                    <p className="text-xs font-semibold text-slate-700 mb-2">
+                      Pilih Satuan Jual
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedUnitId('')}
+                        className={`p-2.5 rounded-xl border text-left transition-colors min-h-[50px] ${
+                          selectedUnitId === ''
+                            ? 'border-[#1d5bd6] bg-blue-500/12 text-[#1d5bd6] ring-1 ring-[#1d5bd6]/25'
+                            : 'border-white/85 ring-1 ring-blue-200/40 bg-white/65 hover:bg-white/90 text-slate-800'
+                        }`}
+                      >
+                        <p className="text-sm font-bold">{variantProduct.unit || 'Utama'}</p>
+                        <p className="text-xs font-mono-num mt-0.5 text-slate-600">
+                          {formatRupiah(
+                            getUnitBaseSellPrice(
+                              variantProduct,
+                              draft.orderType,
+                              state.settings.priceCategories,
+                              selectedVariant?.name,
+                              undefined
+                            )
+                          )}
+                        </p>
+                      </button>
+                      {variantProduct.multiUnits.map((u) => {
+                        const selected = selectedUnitId === u.id;
+                        return (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => setSelectedUnitId(u.id)}
+                            className={`p-2.5 rounded-xl border text-left transition-colors min-h-[50px] ${
+                              selected
+                                ? 'border-[#1d5bd6] bg-blue-500/12 text-[#1d5bd6] ring-1 ring-[#1d5bd6]/25'
+                                : 'border-white/85 ring-1 ring-blue-200/40 bg-white/65 hover:bg-white/90 text-slate-800'
+                            }`}
+                          >
+                            <p className="text-sm font-bold">{u.name}</p>
+                            <p className="text-xs font-mono-num mt-0.5 text-slate-600">
+                              {formatRupiah(
+                                getUnitBaseSellPrice(
+                                  variantProduct,
+                                  draft.orderType,
+                                  state.settings.priceCategories,
+                                  selectedVariant?.name,
+                                  u
+                                )
+                              )}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {wsRes.matchedTier && (
+                  <p className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5">
+                    Harga Grosir aktif (min. {wsRes.matchedTier.minQty}): {formatRupiah(wsRes.unitPrice)} / {selectedUnitOpt?.name || variantProduct.unit || 'pcs'}
+                  </p>
+                )}
+
                 {variantProduct.variants && variantProduct.variants.length > 0 && (
                   <div>
                     <p className="text-xs font-semibold text-slate-700 mb-2">

@@ -511,9 +511,47 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
         {/* Thermal Receipt Scroll Area */}
         <div className="flex-1 min-h-0 overflow-y-auto pos-scroll overscroll-contain bg-slate-100 p-4 sm:p-6">
+          {(() => {
+            const tpl = state.settings.receiptTemplate || 'classic';
+            const fontSize = state.settings.receiptFontSize || 'normal';
+            const fontFamily = state.settings.receiptFontFamily || 'mono';
+            const isCompact = tpl === 'compact';
+            const isModern = tpl === 'modern';
+            const isWarung = tpl === 'warung';
+            const fontClass =
+              fontFamily === 'sans'
+                ? 'font-sans'
+                : fontFamily === 'serif'
+                ? 'font-serif'
+                : 'font-mono-num';
+            const sizeClass =
+              fontSize === 'small'
+                ? 'text-[10px]'
+                : fontSize === 'large'
+                ? 'text-[13px]'
+                : 'text-xs';
+            const dividerClass = isModern
+              ? 'border-b-2 border-slate-900'
+              : isCompact
+              ? 'border-b border-dotted border-slate-400'
+              : 'border-b border-dashed border-slate-400';
+            const warungSavings =
+              order.items.reduce((acc, it) => {
+                const orig = it.originalUnitPrice || it.unitPrice;
+                const diff =
+                  !it.isPointReward && !it.isPromoGift && orig > it.unitPrice
+                    ? (orig - it.unitPrice) * it.qty
+                    : 0;
+                return acc + diff + calcCartLineDiscount(it);
+              }, 0) +
+              (order.discountAmount || 0) +
+              (order.promoDiscountAmount || 0);
+            return (
           <div
             id="thermal-receipt-print"
-            className={`mx-auto h-fit bg-white text-slate-900 shadow-md border border-slate-200/90 px-4 py-5 font-mono-num text-xs leading-relaxed ${
+            className={`mx-auto h-fit bg-white text-slate-900 shadow-md border border-slate-200/90 ${
+              isCompact ? 'px-3 py-3.5 leading-snug' : 'px-4 py-5 leading-relaxed'
+            } ${fontClass} ${sizeClass} ${
               paperSize === '58mm' ? 'w-[252px]' : 'w-[336px]'
             }`}
           >
@@ -666,7 +704,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             )}
 
             {/* Outlet Info */}
-            <div className="text-center pb-2.5 mb-2.5 border-b border-dashed border-slate-400">
+            <div className={`text-center pb-2.5 mb-2.5 ${dividerClass}`}>
               {state.settings.outletLogo && state.settings.showLogoOnReceipt !== false && (
                 <img
                   src={state.settings.outletLogo}
@@ -674,10 +712,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   className="max-h-14 max-w-[140px] object-contain mx-auto mb-1.5"
                 />
               )}
-              <p className="text-sm font-extrabold tracking-tight">{state.settings.outletName}</p>
-              <p className="text-[11px] text-slate-600 break-words">
-                {state.settings.outletAddress}
+              <p className={`${isModern ? 'text-base tracking-wide' : 'text-sm tracking-tight'} font-extrabold`}>
+                {state.settings.outletName}
               </p>
+              {!isCompact && (
+                <p className="text-[11px] text-slate-600 break-words">
+                  {state.settings.outletAddress}
+                </p>
+              )}
               {state.settings.outletPhone && (
                 <p className="text-[11px] text-slate-600">Telp: {state.settings.outletPhone}</p>
               )}
@@ -687,7 +729,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             </div>
 
             {/* Order Metadata (Aligned colons ':' vertically) */}
-            <div className="space-y-1 text-[11px] pb-2.5 mb-2.5 border-b border-dashed border-slate-400">
+            <div className={`space-y-1 text-[11px] pb-2.5 mb-2.5 ${dividerClass}`}>
               <div className="grid grid-cols-[68px_10px_1fr] items-baseline">
                 <span className="text-slate-500">Order</span>
                 <span className="text-slate-500 text-center">:</span>
@@ -751,15 +793,21 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             ) : null}
 
             {/* Items (No per-item 'Input:' clutter) */}
-            <div className="space-y-2 pb-2.5 mb-2.5 border-b border-dashed border-slate-400">
+            <div className={`${isCompact ? 'space-y-1.5' : 'space-y-2'} pb-2.5 mb-2.5 ${dividerClass}`}>
               {order.items.map((it) => {
                 const lineDisc = calcCartLineDiscount(it);
                 const spec = formatPrintSpecSummary(it);
+                const origPrice = it.originalUnitPrice || it.unitPrice;
+                const savedFromPrice =
+                  !it.isPointReward && !it.isPromoGift && origPrice > it.unitPrice
+                    ? (origPrice - it.unitPrice) * it.qty
+                    : 0;
                 return (
                   <div key={it.lineId}>
                     <p className="font-bold break-words">
                       {it.name}
                       {!spec && it.variantName ? ` (${it.variantName})` : ''}
+                      {it.unitName ? ` [${it.unitName}]` : ''}
                     </p>
                     {spec && (
                       <p className="text-[10px] text-slate-700">{spec}</p>
@@ -787,7 +835,17 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                           ? `${it.qty}x Hadiah (-${it.pointsCost || 0} Poin)`
                           : it.isPromoGift
                           ? `${it.qty}x Promo Gratis`
-                          : `${it.qty} x ${formatRupiah(it.unitPrice)}`}
+                          : `${it.qty}${it.unitName ? ` ${it.unitName}` : ''} x ${formatRupiah(it.unitPrice)}`}
+                        {it.isNegotiated && (
+                          <span className="ml-1 text-[9px] font-bold uppercase text-amber-700">
+                            [Nego]
+                          </span>
+                        )}
+                        {!it.isNegotiated && it.appliedWholesaleMinQty && (
+                          <span className="ml-1 text-[9px] font-bold uppercase text-emerald-700">
+                            [Grosir]
+                          </span>
+                        )}
                       </span>
                       <span className="font-semibold whitespace-nowrap">
                         {it.isPointReward || it.isPromoGift
@@ -795,6 +853,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                           : formatRupiah(it.qty * it.unitPrice)}
                       </span>
                     </div>
+                    {savedFromPrice > 0 && (isWarung || it.isNegotiated) && (
+                      <div className="flex justify-between gap-2 text-[10px] text-slate-500">
+                        <span>
+                          {it.isNegotiated ? 'Harga normal ' : 'Hemat grosir '}
+                          <span className="line-through">{formatRupiah(origPrice)}</span>
+                        </span>
+                        <span className="whitespace-nowrap">-{formatRupiah(savedFromPrice)}</span>
+                      </div>
+                    )}
                     {lineDisc > 0 && (
                       <div className="flex justify-between gap-2 text-[10px] text-slate-600">
                         <span>
@@ -856,10 +923,16 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                   <span className="whitespace-nowrap">{formatRupiah(order.taxAmount)}</span>
                 </div>
               )}
-              <div className="flex justify-between gap-2 text-sm font-extrabold pt-1.5 mt-1 border-t border-slate-300">
+              <div className={`flex justify-between gap-2 text-sm font-extrabold pt-1.5 mt-1 ${isModern ? 'border-t-2 border-slate-900' : 'border-t border-slate-300'}`}>
                 <span>TOTAL</span>
                 <span className="whitespace-nowrap">{formatRupiah(order.total)}</span>
               </div>
+              {isWarung && warungSavings > 0 && (
+                <div className="flex justify-between gap-2 text-[11px] font-bold text-emerald-700 pt-0.5">
+                  <span>TOTAL HEMAT</span>
+                  <span className="whitespace-nowrap">{formatRupiah(warungSavings)}</span>
+                </div>
+              )}
             </div>
 
             {/* Payment Details */}
@@ -926,6 +999,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               </>
             )}
           </div>
+            );
+          })()}
         </div>
 
         {/* Fallback Direct WhatsApp Link Banner */}

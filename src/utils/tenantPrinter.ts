@@ -114,8 +114,17 @@ export function buildEscPosTenantTicket(params: {
   autoCut: boolean;
   feedLines?: number;
   outletName?: string;
+  escposFontMode?: 'font_a' | 'font_b' | 'double_w';
 }): Uint8Array {
-  const cols = params.paperSize === '80mm' ? 48 : 32;
+  const fontMode = params.escposFontMode || 'font_a';
+  const cols =
+    fontMode === 'font_b'
+      ? params.paperSize === '80mm'
+        ? 64
+        : 42
+      : params.paperSize === '80mm'
+      ? 48
+      : 32;
   const enc = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const push = (...b: number[]) => chunks.push(new Uint8Array(b));
@@ -123,6 +132,11 @@ export function buildEscPosTenantTicket(params: {
   const sep = () => text('-'.repeat(cols));
 
   push(0x1b, 0x40);
+  if (fontMode === 'font_b') {
+    push(0x1b, 0x4d, 0x01);
+  } else {
+    push(0x1b, 0x4d, 0x00);
+  }
   push(0x1b, 0x61, 0x01, 0x1b, 0x45, 0x01);
   if (params.outletName) text(params.outletName);
   text(`[ ${params.tenantName} ]`);
@@ -145,8 +159,9 @@ export function buildEscPosTenantTicket(params: {
             .map((m) => (m.qty && m.qty > 1 ? `${m.name} x${m.qty}` : m.name))
             .join(', ')})`
         : '';
+    const unitLabel = item.unitName ? ` ${item.unitName}` : '';
     push(0x1b, 0x45, 0x01);
-    text(`${item.qty}x ${item.name}${item.variantName ? ` (${item.variantName})` : ''}${mods}`);
+    text(`${item.qty}${unitLabel} x ${item.name}${item.variantName ? ` (${item.variantName})` : ''}${mods}`);
     push(0x1b, 0x45, 0x00);
     if (item.note) {
       item.note.split('\n').forEach((ln, idx) => text(idx === 0 ? `   CATATAN: ${ln}` : `            ${ln}`));

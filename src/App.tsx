@@ -131,15 +131,18 @@ const POSShell: React.FC = () => {
       : state.tables.find(
           (t) => t.name.toLowerCase() === (onlineOrderAlert.tableName || '').toLowerCase()
         );
+    const isSameOnline = (o: Order) =>
+      o.id === onlineOrderAlert.id ||
+      Boolean(onlineOrderAlert.onlineOrderId && o.onlineOrderId === onlineOrderAlert.onlineOrderId);
     if (tableObj?.activeOrderId && tableObj.activeOrderId !== onlineOrderAlert.id) {
       const byActive = state.orders.find(
-        (o) => o.id === tableObj.activeOrderId && o.status === 'open'
+        (o) => o.id === tableObj.activeOrderId && o.status === 'open' && !isSameOnline(o)
       );
       if (byActive) return byActive;
     }
     return (
       state.orders.find((o) => {
-        if (o.status !== 'open' || o.id === onlineOrderAlert.id) return false;
+        if (o.status !== 'open' || isSameOnline(o)) return false;
         if (onlineOrderAlert.tableId && o.tableId === onlineOrderAlert.tableId) return true;
         if (
           onlineOrderAlert.tableName &&
@@ -898,10 +901,11 @@ const POSShell: React.FC = () => {
                     onClick={() => {
                       const merged = mergeOnlineOrderIntoTableBill(
                         onlineOrderAlert.id,
-                        matchingTableBill.id
+                        matchingTableBill.id,
+                        onlineOrderAlert,
+                        true
                       );
                       if (merged) {
-                        loadOrderToDraft(merged.id);
                         setActiveNav('pos');
                       }
                       dismissOnlineOrderAlert();

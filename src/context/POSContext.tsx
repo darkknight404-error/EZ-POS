@@ -69,10 +69,13 @@ import {
   PrinterArea,
   PrintUnit,
   Product,
+  ProductUnitOption,
   PromoApplication,
   PromoRule,
   Shift,
   SpkProductionStatus,
+  StockMovement,
+  StockMovementType,
   StockOpname,
   StockPurchase,
   TableItem,
@@ -87,10 +90,19 @@ import {
   normalizeBusinessType,
 } from '../utils/businessMode';
 import { evaluateShiftLateness, getEffectiveShiftSessions } from '../utils/attendance';
-import { computeProductSellPrice } from '../utils/pricing';
+import {
+  computeProductSellPrice,
+  getUnitBaseSellPrice,
+  resolveWholesaleTierPrice,
+} from '../utils/pricing';
 import { evaluatePromos, syncAutoPromoGiftItems } from '../utils/promoEngine';
 import { subscribeBarcodeScans } from '../utils/barcodeScanner';
-import { isProductTrackedStock, isProductVisibleInPOS } from '../utils/stock';
+import {
+  getUnitFactorToBase,
+  isProductTrackedStock,
+  isProductVisibleInPOS,
+  roundStock,
+} from '../utils/stock';
 import {
   createDefaultPercetakanProducts,
   getOrderPaidTotal,
@@ -298,6 +310,7 @@ interface PersistedState {
   closingBooks: DailyClosingBook[];
   stockPurchases: StockPurchase[];
   stockOpnames: StockOpname[];
+  stockMovements: StockMovement[];
   printerAreas: PrinterArea[];
   tenantPrintJobs: TenantPrintJob[];
   attendanceRecords: AttendanceRecord[];
@@ -331,6 +344,7 @@ function extractSharedOutletState(s: PersistedState): SharedOutletState {
     closingBooks: s.closingBooks,
     stockPurchases: s.stockPurchases,
     stockOpnames: s.stockOpnames,
+    stockMovements: s.stockMovements,
     printerAreas: s.printerAreas,
     tenantPrintJobs: s.tenantPrintJobs,
     attendanceRecords: s.attendanceRecords,
@@ -375,6 +389,7 @@ function mergeRemoteSharedState(
     closingBooks: Array.isArray(remote.closingBooks) ? remote.closingBooks : prev.closingBooks,
     stockPurchases: Array.isArray(remote.stockPurchases) ? remote.stockPurchases : prev.stockPurchases,
     stockOpnames: Array.isArray(remote.stockOpnames) ? remote.stockOpnames : prev.stockOpnames,
+    stockMovements: Array.isArray(remote.stockMovements) ? remote.stockMovements : prev.stockMovements,
     printerAreas: Array.isArray(remote.printerAreas) ? remote.printerAreas : prev.printerAreas,
     tenantPrintJobs: Array.isArray(remote.tenantPrintJobs) ? remote.tenantPrintJobs : prev.tenantPrintJobs,
     attendanceRecords: Array.isArray(remote.attendanceRecords)
@@ -440,6 +455,7 @@ function createFreshPersistedState(): PersistedState {
     closingBooks: [],
     stockPurchases: [],
     stockOpnames: [],
+    stockMovements: [],
     printerAreas: INITIAL_PRINTER_AREAS,
     tenantPrintJobs: [],
     attendanceRecords: [],
@@ -576,6 +592,7 @@ function loadPersistedStateFromStorage(
         closingBooks: Array.isArray(parsed.closingBooks) ? parsed.closingBooks : [],
         stockPurchases: Array.isArray(parsed.stockPurchases) ? parsed.stockPurchases : [],
         stockOpnames: Array.isArray(parsed.stockOpnames) ? parsed.stockOpnames : [],
+        stockMovements: Array.isArray(parsed.stockMovements) ? parsed.stockMovements : [],
         printerAreas: Array.isArray(parsed.printerAreas)
           ? parsed.printerAreas
           : INITIAL_PRINTER_AREAS,
@@ -680,7 +697,8 @@ interface POSContextValue {
     modifiers?: CartItemModifier[],
     qty?: number,
     commissionEmployeeId?: string,
-    printSpec?: PrintCartSpec
+    printSpec?: PrintCartSpec,
+    unitOption?: ProductUnitOption
   ) => void;
   addCustomProductToCart: (
     name: string,
@@ -696,6 +714,8 @@ interface POSContextValue {
   removeCartItem: (lineId: string) => void;
   updateCartItemNote: (lineId: string, note: string) => void;
   updateCartItemDiscount: (lineId: string, discountType: DiscountType, discountValue: number) => void;
+  updateCartItemNegotiatedPrice: (lineId: string, nextPrice: number | null) => void;
+  updateCartItemUnit: (lineId: string, unitId: string | null) => void;
   updateCartItemVariant: (lineId: string, variantName: string, priceDelta: number) => void;
   updateCartItemModifiers: (lineId: string, modifiers: CartItemModifier[]) => void;
   setCartItemCommissionEmployee: (lineId: string, employeeId: string | null) => void;
@@ -741,7 +761,12 @@ interface POSContextValue {
     }
   ) => void;
   mergeOpenOrders: (orderIds: string[]) => Order | null;
-  mergeOnlineOrderIntoTableBill: (onlineOrderId: string, targetOrderId?: string) => Order | null;
+  mergeOnlineOrderIntoTableBill: (
+    onlineOrderId: string,
+    targetOrderId?: string,
+    fallbackOnlineOrder?: Order | null,
+    loadIntoDraft?: boolean
+  ) => Order | null;
   splitBillPay: (params: {
     selectedLines: { lineId: string; qty: number }[];
     paymentMethod: PaymentMethod;
@@ -878,6 +903,15 @@ interface POSContextValue {
   upsertIngredient: (ing: Ingredient) => void;
   addStockPurchase: (p: Omit<StockPurchase, 'id' | 'createdAt' | 'createdBy'>) => void;
   performStockOpname: (op: Omit<StockOpname, 'id' | 'createdAt' | 'createdBy' | 'diff'>) => void;
+  addStockMovement: (input: {
+    targetType: 'product' | 'ingredient';
+    targetId: string;
+    movementType: 'in' | 'out' | 'opname';
+    qty: number;
+    unitId?: string;
+    reference?: string;
+    note?: string;
+  }) => void;
   adjustCOABalance: (accountId: string, amount: number, note: string) => void;
   recordZakatPayment: (baseProfit: number, accountId: string, note: string) => void;
   upsertUser: (user: User) => void;
@@ -2422,7 +2456,8 @@ export const POSProvider: React.FC<{
       modifiers?: CartItemModifier[],
       qty = 1,
       commissionEmployeeId?: string,
-      printSpec?: PrintCartSpec
+      printSpec?: PrintCartSpec,
+      unitOption?: ProductUnitOption
     ) => {
       if (state.settings.requireShiftBeforeOrder && !activeShift) {
         notify('Wajib mulai shift terlebih dahulu sebelum membuat orderan.', 'error');
@@ -2442,6 +2477,9 @@ export const POSProvider: React.FC<{
         (s, m) => s + (m.price || 0) * (m.qty || 1),
         0
       );
+      const selectedUnitId = unitOption?.id || '';
+      const selectedUnitName = unitOption?.name || (product.multiUnits?.length ? product.unit : undefined);
+      const selectedFactor = unitOption ? getUnitFactorToBase(unitOption) : 1;
 
       setDraft((prev) => {
         const targetEmpId =
@@ -2467,6 +2505,7 @@ export const POSProvider: React.FC<{
             it.productId === product.id &&
             !it.isPointReward &&
             !it.isPromoGift &&
+            (it.unitId || '') === selectedUnitId &&
             (it.variantName || '') === (variantName || '') &&
             (it.note || '') === note &&
             (it.printLength || 0) === (printSpec?.printLength || 0) &&
@@ -2483,41 +2522,68 @@ export const POSProvider: React.FC<{
         const actor = currentUser
           ? { id: currentUser.id, name: currentUser.name, role: currentUser.role }
           : undefined;
-        const resolvedBase = computeProductSellPrice(
+        const resolvedBase = getUnitBaseSellPrice(
           product,
           prev.orderType,
           state.settings.priceCategories,
-          variantName
+          variantName,
+          unitOption
         );
         const nextQtyForPrice = existingIdx >= 0 ? prev.items[existingIdx].qty + addQty : addQty;
-        let effectiveBase = resolvedBase + (!variantName && priceDelta ? priceDelta : 0);
+        const normalBase = resolvedBase + (!unitOption && !variantName && priceDelta ? priceDelta : 0);
+        let effectiveBase = normalBase;
         let derivedTierLabel = printSpec?.printTierLabel;
-        if (
-          printSpec?.unitPriceOverride === undefined &&
-          product.printPricingMode === 'tiered' &&
-          product.printTiers &&
-          product.printTiers.length > 0
-        ) {
-          const tierRes = resolveTieredUnitPrice(
-            effectiveBase,
-            nextQtyForPrice,
-            product.printTiers
-          );
-          effectiveBase = tierRes.unitPrice;
-          derivedTierLabel = tierRes.matchedTier
-            ? tierRes.matchedTier.label || `Grosir ≥${tierRes.matchedTier.minQty} pcs`
-            : undefined;
+        let appliedWholesaleMinQty: number | undefined;
+
+        if (printSpec?.unitPriceOverride === undefined) {
+          if (
+            product.printPricingMode === 'tiered' &&
+            product.printTiers &&
+            product.printTiers.length > 0 &&
+            !unitOption
+          ) {
+            const tierRes = resolveTieredUnitPrice(
+              effectiveBase,
+              nextQtyForPrice,
+              product.printTiers
+            );
+            effectiveBase = tierRes.unitPrice;
+            derivedTierLabel = tierRes.matchedTier
+              ? tierRes.matchedTier.label || `Grosir ≥${tierRes.matchedTier.minQty} pcs`
+              : undefined;
+          } else if (product.wholesaleTiers && product.wholesaleTiers.length > 0) {
+            const wsRes = resolveWholesaleTierPrice(
+              product,
+              nextQtyForPrice,
+              effectiveBase,
+              selectedUnitId || undefined
+            );
+            if (wsRes.matchedTier) {
+              effectiveBase = wsRes.unitPrice;
+              appliedWholesaleMinQty = wsRes.matchedTier.minQty;
+            }
+          }
         }
         const computedUnitPrice =
           printSpec?.unitPriceOverride !== undefined
             ? Math.max(0, Math.round(printSpec.unitPriceOverride))
             : Math.max(0, effectiveBase + modsTotal);
+        const normalUnitWithMods = Math.max(0, normalBase + modsTotal);
+        const itemCost = unitOption
+          ? unitOption.cost !== undefined && Number.isFinite(unitOption.cost)
+            ? Math.max(0, Math.round(unitOption.cost))
+            : Math.round((product.cost || 0) * selectedFactor)
+          : product.cost;
 
         if (existingIdx >= 0) {
           const next = [...prev.items];
+          const prevLine = next[existingIdx];
+          const keepNego = Boolean(prevLine.isNegotiated);
           const updated: CartItem = {
-            ...next[existingIdx],
-            unitPrice: computedUnitPrice,
+            ...prevLine,
+            unitPrice: keepNego ? prevLine.unitPrice : computedUnitPrice,
+            originalUnitPrice: normalUnitWithMods,
+            appliedWholesaleMinQty: keepNego ? undefined : appliedWholesaleMinQty,
             qty: nextQtyForPrice,
             ...(derivedTierLabel !== undefined ? { printTierLabel: derivedTierLabel } : {}),
           };
@@ -2532,14 +2598,23 @@ export const POSProvider: React.FC<{
         const newLine: CartItem = {
           lineId: uid('ln'),
           productId: product.id,
-          sku: product.sku,
+          sku: unitOption?.sku || product.sku,
           name: product.name,
           variantName,
           modifiers: cleanMods,
           unitPrice,
-          cost: product.cost,
+          originalUnitPrice: normalUnitWithMods,
+          cost: itemCost,
           qty: addQty,
           note,
+          ...(selectedUnitId ? { unitId: selectedUnitId } : {}),
+          ...(selectedUnitName ? { unitName: selectedUnitName } : {}),
+          ...(selectedFactor !== 1 ? { unitFactorToBase: selectedFactor } : {}),
+          ...(appliedWholesaleMinQty ? { appliedWholesaleMinQty } : {}),
+          ...(product.allowNego ? { allowNego: true } : {}),
+          ...(product.allowNego && product.minNegoPrice && product.minNegoPrice > 0
+            ? { minNegoPrice: unitOption ? Math.round(product.minNegoPrice * selectedFactor) : product.minNegoPrice }
+            : {}),
           ...(printSpec?.printLength ? { printLength: printSpec.printLength } : {}),
           ...(printSpec?.printWidth ? { printWidth: printSpec.printWidth } : {}),
           ...(printSpec?.printUnit ? { printUnit: printSpec.printUnit } : {}),
@@ -2843,30 +2918,45 @@ export const POSProvider: React.FC<{
             if (it.lineId !== lineId) return it;
             let nextUnitPrice = it.unitPrice;
             let nextTierLabel = it.printTierLabel;
-            if (!it.isCustom && !it.isPointReward && !it.isPromoGift && !it.printAreaM2) {
+            let nextWholesaleMin = it.appliedWholesaleMinQty;
+            let nextOriginalPrice = it.originalUnitPrice;
+            if (!it.isCustom && !it.isPointReward && !it.isPromoGift && !it.printAreaM2 && !it.isNegotiated) {
               const prod = state.products.find((p) => p.id === it.productId);
-              if (prod && prod.printPricingMode === 'tiered' && prod.printTiers?.length) {
+              if (prod) {
                 const modsTotal = (it.modifiers || []).reduce(
                   (s, m) => s + (m.price || 0) * (m.qty || 1),
                   0
                 );
-                const base = computeProductSellPrice(
+                const unitOpt = it.unitId
+                  ? prod.multiUnits?.find((u) => u.id === it.unitId)
+                  : undefined;
+                const base = getUnitBaseSellPrice(
                   prod,
                   prev.orderType,
                   state.settings.priceCategories,
-                  it.variantName
+                  it.variantName,
+                  unitOpt
                 );
-                const tierRes = resolveTieredUnitPrice(base, nextQty, prod.printTiers);
-                nextUnitPrice = Math.max(0, tierRes.unitPrice + modsTotal);
-                nextTierLabel = tierRes.matchedTier
-                  ? tierRes.matchedTier.label || `Grosir ≥${tierRes.matchedTier.minQty} pcs`
-                  : undefined;
+                nextOriginalPrice = Math.max(0, base + modsTotal);
+                if (prod.printPricingMode === 'tiered' && prod.printTiers?.length && !unitOpt) {
+                  const tierRes = resolveTieredUnitPrice(base, nextQty, prod.printTiers);
+                  nextUnitPrice = Math.max(0, tierRes.unitPrice + modsTotal);
+                  nextTierLabel = tierRes.matchedTier
+                    ? tierRes.matchedTier.label || `Grosir ≥${tierRes.matchedTier.minQty} pcs`
+                    : undefined;
+                } else if (prod.wholesaleTiers && prod.wholesaleTiers.length > 0) {
+                  const wsRes = resolveWholesaleTierPrice(prod, nextQty, base, it.unitId);
+                  nextUnitPrice = Math.max(0, wsRes.unitPrice + modsTotal);
+                  nextWholesaleMin = wsRes.matchedTier?.minQty;
+                }
               }
             }
             const updated: CartItem = {
               ...it,
               qty: nextQty,
               unitPrice: nextUnitPrice,
+              originalUnitPrice: nextOriginalPrice,
+              appliedWholesaleMinQty: nextWholesaleMin,
               printTierLabel: nextTierLabel,
             };
             if (updated.commissionEmployeeId) {
@@ -2949,6 +3039,147 @@ export const POSProvider: React.FC<{
       items: prev.items.map((it) => (it.lineId === lineId ? { ...it, note } : it)),
     }));
   }, []);
+
+  const updateCartItemNegotiatedPrice = useCallback(
+    (lineId: string, nextPrice: number | null) => {
+      const target = draft.items.find((it) => it.lineId === lineId);
+      if (!target) return;
+      const prod = state.products.find((p) => p.id === target.productId);
+
+      if (nextPrice === null) {
+        setDraft((prev) => ({
+          ...prev,
+          items: prev.items.map((it) => {
+            if (it.lineId !== lineId) return it;
+            const modsTotal = (it.modifiers || []).reduce(
+              (s, m) => s + (m.price || 0) * (m.qty || 1),
+              0
+            );
+            const unitOpt = it.unitId
+              ? prod?.multiUnits?.find((u) => u.id === it.unitId)
+              : undefined;
+            const base = prod
+              ? getUnitBaseSellPrice(
+                  prod,
+                  prev.orderType,
+                  state.settings.priceCategories,
+                  it.variantName,
+                  unitOpt
+                )
+              : Math.max(0, (it.originalUnitPrice ?? it.unitPrice) - modsTotal);
+            const wsRes = resolveWholesaleTierPrice(prod, it.qty, base, it.unitId);
+            const updated: CartItem = {
+              ...it,
+              unitPrice: Math.max(0, wsRes.unitPrice + modsTotal),
+              originalUnitPrice: Math.max(0, base + modsTotal),
+              isNegotiated: false,
+              appliedWholesaleMinQty: wsRes.matchedTier?.minQty,
+            };
+            if (updated.commissionEmployeeId) {
+              updated.commissionAmount = calcCartItemCommission(updated);
+            }
+            return updated;
+          }),
+        }));
+        return;
+      }
+
+      const cleanPrice = Math.max(0, Math.round(Number(nextPrice) || 0));
+      const minFloor =
+        target.minNegoPrice !== undefined
+          ? target.minNegoPrice
+          : prod?.minNegoPrice
+          ? target.unitFactorToBase
+            ? Math.round(prod.minNegoPrice * target.unitFactorToBase)
+            : prod.minNegoPrice
+          : 0;
+      if (minFloor > 0 && cleanPrice < minFloor) {
+        notify(
+          `Harga nego minimal untuk "${target.name}" adalah Rp ${minFloor.toLocaleString('id-ID')}.`,
+          'error'
+        );
+        return;
+      }
+
+      setDraft((prev) => ({
+        ...prev,
+        items: prev.items.map((it) => {
+          if (it.lineId !== lineId) return it;
+          const updated: CartItem = {
+            ...it,
+            originalUnitPrice: it.originalUnitPrice ?? it.unitPrice,
+            unitPrice: cleanPrice,
+            isNegotiated: true,
+            appliedWholesaleMinQty: undefined,
+          };
+          if (updated.commissionEmployeeId) {
+            updated.commissionAmount = calcCartItemCommission(updated);
+          }
+          return updated;
+        }),
+      }));
+    },
+    [draft.items, state.products, state.settings.priceCategories, notify]
+  );
+
+  const updateCartItemUnit = useCallback(
+    (lineId: string, unitId: string | null) => {
+      const target = draft.items.find((it) => it.lineId === lineId);
+      if (!target) return;
+      const prod = state.products.find((p) => p.id === target.productId);
+      if (!prod) return;
+      const unitOpt = unitId ? prod.multiUnits?.find((u) => u.id === unitId) : undefined;
+      const nextFactor = unitOpt ? getUnitFactorToBase(unitOpt) : 1;
+      const nextUnitName = unitOpt ? unitOpt.name : prod.unit;
+      const modsTotal = (target.modifiers || []).reduce(
+        (s, m) => s + (m.price || 0) * (m.qty || 1),
+        0
+      );
+
+      setDraft((prev) => ({
+        ...prev,
+        items: prev.items.map((it) => {
+          if (it.lineId !== lineId) return it;
+          const base = getUnitBaseSellPrice(
+            prod,
+            prev.orderType,
+            state.settings.priceCategories,
+            it.variantName,
+            unitOpt
+          );
+          const wsRes = resolveWholesaleTierPrice(prod, it.qty, base, unitOpt?.id);
+          const nextCost = unitOpt
+            ? unitOpt.cost !== undefined && Number.isFinite(unitOpt.cost)
+              ? Math.max(0, Math.round(unitOpt.cost))
+              : Math.round((prod.cost || 0) * nextFactor)
+            : prod.cost;
+          const updated: CartItem = {
+            ...it,
+            sku: unitOpt?.sku || prod.sku,
+            unitId: unitOpt?.id,
+            unitName: nextUnitName,
+            unitFactorToBase: nextFactor !== 1 ? nextFactor : undefined,
+            originalUnitPrice: Math.max(0, base + modsTotal),
+            unitPrice: Math.max(0, wsRes.unitPrice + modsTotal),
+            cost: nextCost,
+            isNegotiated: false,
+            appliedWholesaleMinQty: wsRes.matchedTier?.minQty,
+            minNegoPrice:
+              prod.allowNego && prod.minNegoPrice && prod.minNegoPrice > 0
+                ? unitOpt
+                  ? Math.round(prod.minNegoPrice * nextFactor)
+                  : prod.minNegoPrice
+                : undefined,
+          };
+          if (updated.commissionEmployeeId) {
+            updated.commissionAmount = calcCartItemCommission(updated);
+          }
+          return updated;
+        }),
+      }));
+    },
+    [draft.items, state.products, state.settings.priceCategories]
+  );
 
   const updateCartItemDiscount = useCallback(
     (lineId: string, discountType: DiscountType, discountValue: number) => {
@@ -3776,7 +4007,9 @@ export const POSProvider: React.FC<{
 
   const loadOrderToDraft = useCallback(
     (orderId: string) => {
-      const ord = state.orders.find((o) => o.id === orderId);
+      const ord = stateRef.current.orders.find(
+        (o) => o.id === orderId || (o.onlineOrderId && o.onlineOrderId === orderId)
+      );
       if (!ord) return;
       const legacyItemSum = ord.items.reduce((s, it) => s + calcCartLineDiscount(it), 0);
       const fallbackBillAmt = Math.max(
@@ -3816,17 +4049,25 @@ export const POSProvider: React.FC<{
     [state.orders, state.products, state.promos, currentUser, notify]
   );
 
-  // Helper to apply/restore m² + material variant + recipe + bundle stock cleanly
+  // Helper to apply/restore multi-unit + m² + material variant + recipe + bundle stock cleanly and generate StockMovement records
   const adjustInventoryForOrder = useCallback(
     (
       prevProducts: Product[],
       prevIngredients: Ingredient[],
       orderItems: CartItem[],
-      direction: 'deduct' | 'restore'
-    ): { nextProducts: Product[]; nextIngredients: Ingredient[] } => {
+      direction: 'deduct' | 'restore',
+      meta?: { orderNumber?: string; actorName?: string; note?: string }
+    ): { nextProducts: Product[]; nextIngredients: Ingredient[]; movements: StockMovement[] } => {
       const sign = direction === 'deduct' ? -1 : 1;
+      const moveType: StockMovementType = direction === 'deduct' ? 'sale' : 'void';
+      const nowIso = new Date().toISOString();
+      const actorName = meta?.actorName || currentUser?.name || 'Kasir';
+      const movements: StockMovement[] = [];
+
       const getItemStockQty = (it: CartItem) =>
-        it.qty * (it.printAreaM2 && it.printAreaM2 > 0 ? it.printAreaM2 : 1);
+        it.qty *
+        (it.printAreaM2 && it.printAreaM2 > 0 ? it.printAreaM2 : 1) *
+        (it.unitFactorToBase && it.unitFactorToBase > 0 ? it.unitFactorToBase : 1);
 
       const bundleComponentTotals = new Map<string, number>();
       for (const p of prevProducts) {
@@ -3838,7 +4079,7 @@ export const POSProvider: React.FC<{
             if (!b.productId || b.qty <= 0) continue;
             bundleComponentTotals.set(
               b.productId,
-              roundAreaM2((bundleComponentTotals.get(b.productId) || 0) + b.qty * soldUnits)
+              roundStock((bundleComponentTotals.get(b.productId) || 0) + b.qty * soldUnits)
             );
           }
         }
@@ -3847,7 +4088,7 @@ export const POSProvider: React.FC<{
       const nextIngredients = [...prevIngredients];
       const nextProducts = prevProducts.map((p) => {
         const directItems = orderItems.filter((it) => it.productId === p.id);
-        const directUnits = roundAreaM2(
+        const directUnits = roundStock(
           directItems.reduce((s, it) => s + getItemStockQty(it), 0)
         );
         const compUnits = bundleComponentTotals.get(p.id) || 0;
@@ -3856,11 +4097,30 @@ export const POSProvider: React.FC<{
           for (const rec of p.recipe) {
             const ingIdx = nextIngredients.findIndex((ig) => ig.id === rec.ingredientId);
             if (ingIdx >= 0) {
-              const delta = roundAreaM2(rec.qty * directUnits) * sign;
+              const before = nextIngredients[ingIdx].stock;
+              const delta = roundStock(rec.qty * directUnits) * sign;
+              const after = Math.max(0, roundStock(before + delta));
               nextIngredients[ingIdx] = {
                 ...nextIngredients[ingIdx],
-                stock: Math.max(0, roundAreaM2(nextIngredients[ingIdx].stock + delta)),
+                stock: after,
               };
+              if (meta && delta !== 0) {
+                movements.push({
+                  id: uid('mv'),
+                  createdAt: nowIso,
+                  createdBy: actorName,
+                  targetType: 'ingredient',
+                  targetId: nextIngredients[ingIdx].id,
+                  targetName: nextIngredients[ingIdx].name,
+                  movementType: moveType,
+                  qtyBefore: before,
+                  qtyChange: roundStock(after - before),
+                  qtyAfter: after,
+                  unit: nextIngredients[ingIdx].unit,
+                  reference: meta.orderNumber,
+                  note: meta.note || `Resep ${p.name}`,
+                });
+              }
             }
           }
         }
@@ -3869,13 +4129,17 @@ export const POSProvider: React.FC<{
           return p;
         }
 
+        const unitSummary = directItems
+          .map((it) => `${it.qty} ${it.unitName || p.unit}`)
+          .join(', ');
+
         const hasPerVariantStock = (p.variants || []).some(
           (v) => typeof v.stock === 'number' && Number.isFinite(v.stock)
         );
         if (hasPerVariantStock && p.variants) {
           let fallbackProductDelta = compUnits;
           const nextVariants = p.variants.map((v) => {
-            const matchingUnits = roundAreaM2(
+            const matchingUnits = roundStock(
               directItems
                 .filter((it) => (it.printMaterialName || it.variantName) === v.name)
                 .reduce((s, it) => s + getItemStockQty(it), 0)
@@ -3884,14 +4148,14 @@ export const POSProvider: React.FC<{
             if (typeof v.stock === 'number' && Number.isFinite(v.stock)) {
               return {
                 ...v,
-                stock: Math.max(0, roundAreaM2(v.stock + matchingUnits * sign)),
+                stock: Math.max(0, roundStock(v.stock + matchingUnits * sign)),
               };
             }
-            fallbackProductDelta = roundAreaM2(fallbackProductDelta + matchingUnits);
+            fallbackProductDelta = roundStock(fallbackProductDelta + matchingUnits);
             return v;
           });
 
-          const untrackedItemUnits = roundAreaM2(
+          const untrackedItemUnits = roundStock(
             directItems
               .filter(
                 (it) =>
@@ -3899,9 +4163,9 @@ export const POSProvider: React.FC<{
               )
               .reduce((s, it) => s + getItemStockQty(it), 0)
           );
-          fallbackProductDelta = roundAreaM2(fallbackProductDelta + untrackedItemUnits);
+          fallbackProductDelta = roundStock(fallbackProductDelta + untrackedItemUnits);
 
-          const trackedVariantSum = roundAreaM2(
+          const trackedVariantSum = roundStock(
             nextVariants.reduce(
               (s, v) =>
                 s +
@@ -3914,9 +4178,28 @@ export const POSProvider: React.FC<{
           const allVariantsTracked = nextVariants.every(
             (v) => typeof v.stock === 'number' && Number.isFinite(v.stock)
           );
+          const before = p.stock;
           const nextProductStock = allVariantsTracked
-            ? Math.max(0, roundAreaM2(trackedVariantSum + fallbackProductDelta * sign))
-            : Math.max(0, roundAreaM2(p.stock + (directUnits + compUnits) * sign));
+            ? Math.max(0, roundStock(trackedVariantSum + fallbackProductDelta * sign))
+            : Math.max(0, roundStock(p.stock + (directUnits + compUnits) * sign));
+
+          if (meta && nextProductStock !== before) {
+            movements.push({
+              id: uid('mv'),
+              createdAt: nowIso,
+              createdBy: actorName,
+              targetType: 'product',
+              targetId: p.id,
+              targetName: p.name,
+              movementType: moveType,
+              qtyBefore: before,
+              qtyChange: roundStock(nextProductStock - before),
+              qtyAfter: nextProductStock,
+              unit: p.unit || 'pcs',
+              reference: meta.orderNumber,
+              note: meta.note || (unitSummary ? `${direction === 'deduct' ? 'Terjual' : 'Batal'} ${unitSummary}` : undefined),
+            });
+          }
 
           return {
             ...p,
@@ -3925,13 +4208,36 @@ export const POSProvider: React.FC<{
           };
         }
 
-        const totalDelta = roundAreaM2(directUnits + compUnits) * sign;
-        return { ...p, stock: Math.max(0, roundAreaM2(p.stock + totalDelta)) };
+        const before = p.stock;
+        const totalDelta = roundStock(directUnits + compUnits) * sign;
+        const after = Math.max(0, roundStock(before + totalDelta));
+        if (meta && after !== before) {
+          movements.push({
+            id: uid('mv'),
+            createdAt: nowIso,
+            createdBy: actorName,
+            targetType: 'product',
+            targetId: p.id,
+            targetName: p.name,
+            movementType: moveType,
+            qtyBefore: before,
+            qtyChange: roundStock(after - before),
+            qtyAfter: after,
+            unit: p.unit || 'pcs',
+            reference: meta.orderNumber,
+            note:
+              meta.note ||
+              (compUnits > 0 && directUnits <= 0
+                ? `${direction === 'deduct' ? 'Komponen bundle terjual' : 'Komponen bundle batal'}`
+                : `${direction === 'deduct' ? 'Terjual' : 'Batal'} ${unitSummary}`),
+          });
+        }
+        return { ...p, stock: after };
       });
 
-      return { nextProducts, nextIngredients };
+      return { nextProducts, nextIngredients, movements };
     },
-    []
+    [currentUser?.name]
   );
 
   // Helper to cleanly void an order (and reverse stock, COA, shift cash, deposit, & points if already paid or DP/stock reserved)
@@ -3950,15 +4256,20 @@ export const POSProvider: React.FC<{
       let nextDepositTx = prev.depositTransactions;
       let nextPointTx = prev.pointTransactions;
 
+      let nextStockMovements = prev.stockMovements;
       if (hadStockDeducted) {
         const restored = adjustInventoryForOrder(
           prev.products,
           prev.ingredients,
           targetOrder.items,
-          'restore'
+          'restore',
+          { orderNumber: targetOrder.orderNumber, actorName: approverName, note: `Void: ${cleanReason}` }
         );
         nextProducts = restored.nextProducts;
         nextIngredients = restored.nextIngredients;
+        if (restored.movements.length > 0) {
+          nextStockMovements = [...restored.movements, ...prev.stockMovements].slice(0, 500);
+        }
       }
 
       if (wasPaid || paidAlready > 0) {
@@ -4064,6 +4375,7 @@ export const POSProvider: React.FC<{
         ...prev,
         products: nextProducts,
         ingredients: nextIngredients,
+        stockMovements: nextStockMovements,
         shifts: nextShifts,
         coa: nextCoa,
         customers: nextCustomers,
@@ -4096,9 +4408,12 @@ export const POSProvider: React.FC<{
     (prev: PersistedState, paidOrder: Order): PersistedState => {
       const existingOrd = prev.orders.find((o) => o.id === paidOrder.id);
       const alreadyDeducted = Boolean(paidOrder.stockDeducted || existingOrd?.stockDeducted);
-      const { nextProducts, nextIngredients } = alreadyDeducted
-        ? { nextProducts: prev.products, nextIngredients: prev.ingredients }
-        : adjustInventoryForOrder(prev.products, prev.ingredients, paidOrder.items, 'deduct');
+      const { nextProducts, nextIngredients, movements: saleMovements } = alreadyDeducted
+        ? { nextProducts: prev.products, nextIngredients: prev.ingredients, movements: [] as StockMovement[] }
+        : adjustInventoryForOrder(prev.products, prev.ingredients, paidOrder.items, 'deduct', {
+            orderNumber: paidOrder.orderNumber,
+            actorName: paidOrder.cashierName || currentUser?.name || 'Kasir',
+          });
 
       // Release Table if Dine In
       const nextTables = prev.tables.map((t) =>
@@ -4239,6 +4554,10 @@ export const POSProvider: React.FC<{
         ...prev,
         products: nextProducts,
         ingredients: nextIngredients,
+        stockMovements:
+          saleMovements.length > 0
+            ? [...saleMovements, ...prev.stockMovements].slice(0, 500)
+            : prev.stockMovements,
         tables: nextTables,
         shifts: nextShifts,
         coa: nextCoa,
@@ -4645,9 +4964,12 @@ export const POSProvider: React.FC<{
 
       setState((prev) => {
         const alreadyDeducted = Boolean(existing?.stockDeducted);
-        const { nextProducts, nextIngredients } = alreadyDeducted
-          ? { nextProducts: prev.products, nextIngredients: prev.ingredients }
-          : adjustInventoryForOrder(prev.products, prev.ingredients, rawItemsSnapshot, 'deduct');
+        const { nextProducts, nextIngredients, movements: spkMovements } = alreadyDeducted
+          ? { nextProducts: prev.products, nextIngredients: prev.ingredients, movements: [] as StockMovement[] }
+          : adjustInventoryForOrder(prev.products, prev.ingredients, rawItemsSnapshot, 'deduct', {
+              orderNumber: spkOrder.orderNumber,
+              actorName: currentUser?.name || 'Kasir',
+            });
 
         const cashPortion = payments
           .filter((p) => p.method === 'Tunai')
@@ -4744,6 +5066,10 @@ export const POSProvider: React.FC<{
           ...prev,
           products: nextProducts,
           ingredients: nextIngredients,
+          stockMovements:
+            spkMovements.length > 0
+              ? [...spkMovements, ...prev.stockMovements].slice(0, 500)
+              : prev.stockMovements,
           shifts: nextShifts,
           coa: nextCoa,
           customers: nextCustomers,
@@ -4863,9 +5189,12 @@ export const POSProvider: React.FC<{
       };
 
       setState((prev) => {
-        const { nextProducts, nextIngredients } = target.stockDeducted
-          ? { nextProducts: prev.products, nextIngredients: prev.ingredients }
-          : adjustInventoryForOrder(prev.products, prev.ingredients, target.items, 'deduct');
+        const { nextProducts, nextIngredients, movements: instMovements } = target.stockDeducted
+          ? { nextProducts: prev.products, nextIngredients: prev.ingredients, movements: [] as StockMovement[] }
+          : adjustInventoryForOrder(prev.products, prev.ingredients, target.items, 'deduct', {
+              orderNumber: target.orderNumber,
+              actorName: currentUser?.name || 'Kasir',
+            });
 
         const cashPortion = payments
           .filter((p) => p.method === 'Tunai')
@@ -4968,6 +5297,10 @@ export const POSProvider: React.FC<{
           ...prev,
           products: nextProducts,
           ingredients: nextIngredients,
+          stockMovements:
+            instMovements.length > 0
+              ? [...instMovements, ...prev.stockMovements].slice(0, 500)
+              : prev.stockMovements,
           shifts: nextShifts,
           coa: nextCoa,
           customers: nextCustomers,
@@ -5101,43 +5434,74 @@ export const POSProvider: React.FC<{
   );
 
   const mergeOnlineOrderIntoTableBill = useCallback(
-    (onlineOrderId: string, targetOrderId?: string): Order | null => {
+    (
+      onlineOrderId: string,
+      targetOrderId?: string,
+      fallbackOnlineOrder?: Order | null,
+      loadIntoDraft = false
+    ): Order | null => {
       const curState = stateRef.current;
-      const onlineOrd = curState.orders.find(
+      const onlineKey = fallbackOnlineOrder?.onlineOrderId || onlineOrderId;
+
+      let onlineOrd = curState.orders.find(
         (o) => o.id === onlineOrderId && o.status === 'open'
       );
+      if (!onlineOrd && onlineKey) {
+        onlineOrd = curState.orders.find(
+          (o) => o.onlineOrderId && o.onlineOrderId === onlineKey && o.status === 'open'
+        );
+      }
+      if (!onlineOrd && fallbackOnlineOrder && fallbackOnlineOrder.status === 'open') {
+        const alreadyClosed = curState.orders.some(
+          (o) =>
+            o.status !== 'open' &&
+            (o.id === fallbackOnlineOrder.id ||
+              (fallbackOnlineOrder.onlineOrderId &&
+                o.onlineOrderId === fallbackOnlineOrder.onlineOrderId))
+        );
+        if (!alreadyClosed) {
+          onlineOrd = fallbackOnlineOrder;
+        }
+      }
       if (!onlineOrd) {
         notify('Pesanan online tidak ditemukan atau sudah selesai.', 'error');
         return null;
       }
 
+      const isSameOnlineOrder = (o: Order) =>
+        o.id === onlineOrd!.id ||
+        Boolean(onlineOrd!.onlineOrderId && o.onlineOrderId === onlineOrd!.onlineOrderId);
+
       const tableMatch = onlineOrd.tableId
-        ? curState.tables.find((t) => t.id === onlineOrd.tableId)
+        ? curState.tables.find((t) => t.id === onlineOrd!.tableId)
         : onlineOrd.tableName
         ? curState.tables.find(
-            (t) => t.name.toLowerCase() === (onlineOrd.tableName || '').toLowerCase()
+            (t) => t.name.toLowerCase() === (onlineOrd!.tableName || '').toLowerCase()
           )
         : undefined;
 
       let targetOrd: Order | undefined;
       if (targetOrderId) {
         targetOrd = curState.orders.find(
-          (o) => o.id === targetOrderId && o.status === 'open' && o.id !== onlineOrd.id
+          (o) => o.id === targetOrderId && o.status === 'open' && !isSameOnlineOrder(o)
         );
       }
       if (!targetOrd && tableMatch?.activeOrderId && tableMatch.activeOrderId !== onlineOrd.id) {
         targetOrd = curState.orders.find(
-          (o) => o.id === tableMatch.activeOrderId && o.status === 'open'
+          (o) =>
+            o.id === tableMatch.activeOrderId &&
+            o.status === 'open' &&
+            !isSameOnlineOrder(o)
         );
       }
       if (!targetOrd && (onlineOrd.tableId || onlineOrd.tableName)) {
         targetOrd = curState.orders.find((o) => {
-          if (o.status !== 'open' || o.id === onlineOrd.id) return false;
-          if (onlineOrd.tableId && o.tableId === onlineOrd.tableId) return true;
+          if (o.status !== 'open' || isSameOnlineOrder(o)) return false;
+          if (onlineOrd!.tableId && o.tableId === onlineOrd!.tableId) return true;
           if (
-            onlineOrd.tableName &&
+            onlineOrd!.tableName &&
             o.tableName &&
-            o.tableName.toLowerCase() === onlineOrd.tableName.toLowerCase()
+            o.tableName.toLowerCase() === onlineOrd!.tableName.toLowerCase()
           ) {
             return true;
           }
@@ -5210,7 +5574,7 @@ export const POSProvider: React.FC<{
       setState((prev) => ({
         ...prev,
         orders: prev.orders
-          .filter((o) => o.id !== onlineOrd.id)
+          .filter((o) => !isSameOnlineOrder(o))
           .map((o) => (o.id === targetOrd!.id ? updatedTarget : o)),
         tables: prev.tables.map((tb) => {
           const isTargetTable =
@@ -5223,9 +5587,13 @@ export const POSProvider: React.FC<{
         }),
       }));
 
-      // Perbarui tampilan draft jika kasir sedang membuka salah satu dari kedua pesanan ini
+      // Perbarui tampilan draft langsung jika kasir memilih gabung dari popup atau sedang membuka salah satu order
       setDraft((prev) => {
-        if (prev.editingOrderId === targetOrd!.id || prev.editingOrderId === onlineOrd.id) {
+        if (
+          loadIntoDraft ||
+          prev.editingOrderId === targetOrd!.id ||
+          prev.editingOrderId === onlineOrd!.id
+        ) {
           return {
             ...prev,
             editingOrderId: updatedTarget.id,
@@ -5235,6 +5603,8 @@ export const POSProvider: React.FC<{
             tableName: updatedTarget.tableName || '',
             customerId: updatedTarget.customerId,
             customerName: updatedTarget.customerName,
+            customerPhone: updatedTarget.customerPhone || '',
+            guestCount: updatedTarget.guestCount || 1,
             notes: updatedTarget.notes || '',
             items: updatedTarget.items.map((it) => ({ ...it })),
           };
@@ -6689,16 +7059,43 @@ export const POSProvider: React.FC<{
           ...product,
           businessType: product.businessType || activeBiz,
         };
-        const exists = prev.products.some((p) => p.id === taggedProduct.id);
+        const prevProd = prev.products.find((p) => p.id === taggedProduct.id);
+        const exists = Boolean(prevProd);
         const nextProducts = exists
           ? prev.products.map((p) => (p.id === taggedProduct.id ? taggedProduct : p))
           : [taggedProduct, ...prev.products];
+        let nextMovements = prev.stockMovements;
+        if (isProductTrackedStock(taggedProduct)) {
+          const before = prevProd ? roundStock(prevProd.stock || 0) : 0;
+          const after = roundStock(taggedProduct.stock || 0);
+          const diff = roundStock(after - before);
+          if ((!prevProd && after !== 0) || (prevProd && diff !== 0)) {
+            nextMovements = [
+              {
+                id: uid('mv'),
+                createdAt: new Date().toISOString(),
+                createdBy: currentUser?.name || 'Owner',
+                targetType: 'product' as const,
+                targetId: taggedProduct.id,
+                targetName: taggedProduct.name,
+                movementType: (prevProd ? 'edit' : 'in') as StockMovementType,
+                qtyBefore: before,
+                qtyChange: diff,
+                qtyAfter: after,
+                unit: taggedProduct.unit || 'pcs',
+                note: prevProd ? 'Perubahan stok dari edit produk' : 'Stok awal produk baru',
+              },
+              ...prev.stockMovements,
+            ].slice(0, 500);
+          }
+        }
         if (prev.settings.autoSync && prev.settings.gasWebhookUrl.trim()) {
           syncProductsToGAS(prev.settings.gasWebhookUrl, nextProducts);
         }
         return {
           ...prev,
           products: nextProducts,
+          stockMovements: nextMovements,
           productsByBusiness: {
             ...(prev.productsByBusiness || {}),
             [activeBiz]: nextProducts,
@@ -6708,7 +7105,7 @@ export const POSProvider: React.FC<{
       appendLog('Simpan Produk', `${product.sku} - ${product.name}`, 'inventory');
       notify(`Produk "${product.name}" disimpan.`, 'success');
     },
-    [appendLog, notify]
+    [appendLog, notify, currentUser?.name]
   );
 
   const loadPercetakanSampleProducts = useCallback(() => {
@@ -6870,24 +7267,44 @@ export const POSProvider: React.FC<{
         createdAt: new Date().toISOString(),
         createdBy: currentUser?.name || 'Owner',
       };
-      setState((prev) => ({
-        ...prev,
-        stockPurchases: [purchase, ...prev.stockPurchases],
-        ingredients: prev.ingredients.map((ig) =>
-          ig.id === p.ingredientId
-            ? {
-                ...ig,
-                stock: ig.stock + p.qty,
-                costPerUnit: p.qty > 0 ? Math.round(p.totalCost / p.qty) : ig.costPerUnit,
-              }
-            : ig
-        ),
-        coa: prev.coa.map((c) => {
-          if (c.id === p.accountId) return { ...c, balance: c.balance - p.totalCost };
-          if (c.id === 'coa_beban_ops') return { ...c, balance: c.balance + p.totalCost };
-          return c;
-        }),
-      }));
+      setState((prev) => {
+        const targetIng = prev.ingredients.find((ig) => ig.id === p.ingredientId);
+        const before = targetIng ? roundStock(targetIng.stock) : 0;
+        const after = roundStock(before + p.qty);
+        const mv: StockMovement = {
+          id: uid('mv'),
+          createdAt: purchase.createdAt,
+          createdBy: purchase.createdBy || 'Owner',
+          targetType: 'ingredient',
+          targetId: p.ingredientId,
+          targetName: p.ingredientName,
+          movementType: 'in',
+          qtyBefore: before,
+          qtyChange: roundStock(p.qty),
+          qtyAfter: after,
+          unit: p.unit,
+          note: p.supplier ? `Pembelian dari ${p.supplier}` : 'Pembelian stok bahan',
+        };
+        return {
+          ...prev,
+          stockPurchases: [purchase, ...prev.stockPurchases],
+          stockMovements: [mv, ...prev.stockMovements].slice(0, 500),
+          ingredients: prev.ingredients.map((ig) =>
+            ig.id === p.ingredientId
+              ? {
+                  ...ig,
+                  stock: after,
+                  costPerUnit: p.qty > 0 ? Math.round(p.totalCost / p.qty) : ig.costPerUnit,
+                }
+              : ig
+          ),
+          coa: prev.coa.map((c) => {
+            if (c.id === p.accountId) return { ...c, balance: c.balance - p.totalCost };
+            if (c.id === 'coa_beban_ops') return { ...c, balance: c.balance + p.totalCost };
+            return c;
+          }),
+        };
+      });
       appendLog('Pembelian Stok', `${p.ingredientName} +${p.qty} ${p.unit} (${p.totalCost})`, 'inventory');
       notify('Pembelian stok dicatat & saldo bahan diperbarui.', 'success');
     },
@@ -6896,7 +7313,7 @@ export const POSProvider: React.FC<{
 
   const performStockOpname = useCallback(
     (op: Omit<StockOpname, 'id' | 'createdAt' | 'createdBy' | 'diff'>) => {
-      const diff = op.physicalStock - op.systemStock;
+      const diff = roundStock(op.physicalStock - op.systemStock);
       const entry: StockOpname = {
         ...op,
         id: uid('opn'),
@@ -6904,20 +7321,162 @@ export const POSProvider: React.FC<{
         createdAt: new Date().toISOString(),
         createdBy: currentUser?.name || 'Owner',
       };
-      setState((prev) => ({
-        ...prev,
-        stockOpnames: [entry, ...prev.stockOpnames],
-        products:
+      setState((prev) => {
+        const unitLabel =
           op.targetType === 'product'
-            ? prev.products.map((pr) => (pr.id === op.targetId ? { ...pr, stock: op.physicalStock } : pr))
-            : prev.products,
-        ingredients:
-          op.targetType === 'ingredient'
-            ? prev.ingredients.map((ig) => (ig.id === op.targetId ? { ...ig, stock: op.physicalStock } : ig))
-            : prev.ingredients,
-      }));
+            ? prev.products.find((pr) => pr.id === op.targetId)?.unit || 'pcs'
+            : prev.ingredients.find((ig) => ig.id === op.targetId)?.unit || 'unit';
+        const mv: StockMovement = {
+          id: uid('mv'),
+          createdAt: entry.createdAt,
+          createdBy: entry.createdBy || 'Owner',
+          targetType: op.targetType,
+          targetId: op.targetId,
+          targetName: op.targetName,
+          movementType: 'opname',
+          qtyBefore: roundStock(op.systemStock),
+          qtyChange: diff,
+          qtyAfter: roundStock(op.physicalStock),
+          unit: unitLabel,
+          note: op.note || 'Stok opname',
+        };
+        return {
+          ...prev,
+          stockOpnames: [entry, ...prev.stockOpnames],
+          stockMovements: [mv, ...prev.stockMovements].slice(0, 500),
+          products:
+            op.targetType === 'product'
+              ? prev.products.map((pr) => (pr.id === op.targetId ? { ...pr, stock: roundStock(op.physicalStock) } : pr))
+              : prev.products,
+          ingredients:
+            op.targetType === 'ingredient'
+              ? prev.ingredients.map((ig) => (ig.id === op.targetId ? { ...ig, stock: roundStock(op.physicalStock) } : ig))
+              : prev.ingredients,
+        };
+      });
       appendLog('Stok Opname', `${op.targetName}: Sistem ${op.systemStock} -> Fisik ${op.physicalStock}`, 'inventory');
       notify('Stok opname tersimpan.', 'success');
+    },
+    [currentUser, appendLog, notify]
+  );
+
+  const addStockMovement = useCallback(
+    (input: {
+      targetType: 'product' | 'ingredient';
+      targetId: string;
+      movementType: 'in' | 'out' | 'opname';
+      qty: number;
+      unitId?: string;
+      reference?: string;
+      note?: string;
+    }) => {
+      const cleanQty = Number(input.qty);
+      if (!Number.isFinite(cleanQty) || (input.movementType !== 'opname' && cleanQty <= 0) || cleanQty < 0) {
+        notify('Jumlah stok tidak valid.', 'error');
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const actorName = currentUser?.name || 'Owner';
+
+      setState((prev) => {
+        if (input.targetType === 'product') {
+          const prod = prev.products.find((p) => p.id === input.targetId);
+          if (!prod) return prev;
+          const unitOpt = input.unitId
+            ? prod.multiUnits?.find((u) => u.id === input.unitId)
+            : undefined;
+          const factor = unitOpt ? getUnitFactorToBase(unitOpt) : 1;
+          const baseDelta = roundStock(cleanQty * factor);
+          const before = roundStock(prod.stock || 0);
+          const after =
+            input.movementType === 'opname'
+              ? Math.max(0, roundStock(baseDelta))
+              : input.movementType === 'in'
+              ? Math.max(0, roundStock(before + baseDelta))
+              : Math.max(0, roundStock(before - baseDelta));
+          const actualChange = roundStock(after - before);
+          const unitNote = unitOpt ? ` (${cleanQty} ${unitOpt.name})` : '';
+          const mv: StockMovement = {
+            id: uid('mv'),
+            createdAt: nowIso,
+            createdBy: actorName,
+            targetType: 'product',
+            targetId: prod.id,
+            targetName: prod.name,
+            movementType: input.movementType,
+            qtyBefore: before,
+            qtyChange: actualChange,
+            qtyAfter: after,
+            unit: prod.unit || 'pcs',
+            reference: input.reference?.trim() || undefined,
+            note: `${input.note?.trim() || (input.movementType === 'in' ? 'Stok masuk' : input.movementType === 'out' ? 'Stok keluar' : 'Penyesuaian stok')}${unitNote}`,
+          };
+          const activeBiz = normalizeBusinessType(prev.settings.businessType);
+          const nextProducts = prev.products.map((p) => (p.id === prod.id ? { ...p, stock: after } : p));
+          return {
+            ...prev,
+            products: nextProducts,
+            productsByBusiness: {
+              ...(prev.productsByBusiness || {}),
+              [activeBiz]: nextProducts,
+            },
+            stockMovements: [mv, ...prev.stockMovements].slice(0, 500),
+          };
+        }
+
+        const ing = prev.ingredients.find((i) => i.id === input.targetId);
+        if (!ing) return prev;
+        const before = roundStock(ing.stock || 0);
+        const after =
+          input.movementType === 'opname'
+            ? Math.max(0, roundStock(cleanQty))
+            : input.movementType === 'in'
+            ? Math.max(0, roundStock(before + cleanQty))
+            : Math.max(0, roundStock(before - cleanQty));
+        const mv: StockMovement = {
+          id: uid('mv'),
+          createdAt: nowIso,
+          createdBy: actorName,
+          targetType: 'ingredient',
+          targetId: ing.id,
+          targetName: ing.name,
+          movementType: input.movementType,
+          qtyBefore: before,
+          qtyChange: roundStock(after - before),
+          qtyAfter: after,
+          unit: ing.unit || 'unit',
+          reference: input.reference?.trim() || undefined,
+          note:
+            input.note?.trim() ||
+            (input.movementType === 'in'
+              ? 'Stok masuk bahan'
+              : input.movementType === 'out'
+              ? 'Stok keluar bahan'
+              : 'Penyesuaian stok bahan'),
+        };
+        return {
+          ...prev,
+          ingredients: prev.ingredients.map((i) => (i.id === ing.id ? { ...i, stock: after } : i)),
+          stockMovements: [mv, ...prev.stockMovements].slice(0, 500),
+        };
+      });
+      appendLog(
+        input.movementType === 'in'
+          ? 'Stok Masuk'
+          : input.movementType === 'out'
+          ? 'Stok Keluar'
+          : 'Penyesuaian Stok',
+        `${input.qty} · ${input.note || '-'}`,
+        'inventory'
+      );
+      notify(
+        input.movementType === 'in'
+          ? 'Stok masuk berhasil dicatat.'
+          : input.movementType === 'out'
+          ? 'Stok keluar berhasil dicatat.'
+          : 'Penyesuaian stok tersimpan.',
+        'success'
+      );
     },
     [currentUser, appendLog, notify]
   );
@@ -7189,6 +7748,7 @@ export const POSProvider: React.FC<{
       closingBooks: [],
       stockPurchases: [],
       stockOpnames: [],
+      stockMovements: [],
       printerAreas: INITIAL_PRINTER_AREAS,
       tenantPrintJobs: [],
       attendanceRecords: [],
@@ -8004,6 +8564,9 @@ export const POSProvider: React.FC<{
             stockOpnames: Array.isArray(payload.stockOpnames)
               ? (payload.stockOpnames as StockOpname[])
               : prev.stockOpnames,
+            stockMovements: Array.isArray(payload.stockMovements)
+              ? (payload.stockMovements as StockMovement[])
+              : prev.stockMovements,
           };
         case 'attendance':
           return Array.isArray(payload.items)
@@ -8709,9 +9272,7 @@ export const POSProvider: React.FC<{
       const slug = getEffectiveOutletSlug(curState.settings);
       const ownerKey = getOrCreateOnlineOwnerKey(curState.settings.onlineOrderOwnerKey);
       const existingOnlineIds = new Set(
-        curState.orders
-          .map((o) => o.onlineOrderId || o.id)
-          .filter(Boolean)
+        curState.orders.flatMap((o) => [o.id, o.onlineOrderId].filter(Boolean) as string[])
       );
       const fresh = incomingList.filter(
         (inc) =>
@@ -8746,6 +9307,7 @@ export const POSProvider: React.FC<{
       }> = [];
 
       for (const inc of fresh) {
+        if (seenOnlineOrderIdsRef.current.has(inc.id)) continue;
         seenOnlineOrderIdsRef.current.add(inc.id);
 
         const nextOrderNumber = formatCustomOrderNumber({
@@ -8819,12 +9381,14 @@ export const POSProvider: React.FC<{
         trackingUpdates.push({ inc, ord });
       }
 
+      if (!createdOrders.length) return;
+
       setState((prev) => {
         const curExisting = new Set(
-          prev.orders.map((o) => o.onlineOrderId || o.id).filter(Boolean)
+          prev.orders.flatMap((o) => [o.id, o.onlineOrderId].filter(Boolean) as string[])
         );
         const toAdd = createdOrders.filter(
-          (o) => !curExisting.has(o.onlineOrderId || o.id)
+          (o) => !curExisting.has(o.id) && !(o.onlineOrderId && curExisting.has(o.onlineOrderId))
         );
         if (!toAdd.length) return prev;
 
@@ -8887,24 +9451,26 @@ export const POSProvider: React.FC<{
         );
       }
 
-      if (createdOrders.length > 0) {
-        const latest = createdOrders[createdOrders.length - 1];
-        setOnlineOrderAlert(latest);
-        playOnlineOrderChime();
-        try {
-          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-            new Notification('Order Online Masuk!', {
-              body: `${latest.orderNumber} · ${latest.customerName} · ${latest.items.length} item`,
-              tag: latest.onlineOrderId || latest.id,
-            });
-          }
-        } catch {
-          // Abaikan jika Notification API tidak tersedia
+      const latest = createdOrders[createdOrders.length - 1];
+      setOnlineOrderAlert(latest);
+      playOnlineOrderChime();
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification('Order Online Masuk!', {
+            body: `${latest.orderNumber} · ${latest.customerName} · ${latest.items.length} item`,
+            tag: latest.onlineOrderId || latest.id,
+          });
         }
-        const freshIds = fresh.map((o) => o.id);
-        void ackOnlineOrdersApi(slug, ownerKey, freshIds);
+      } catch {
+        // Abaikan jika Notification API tidak tersedia
+      }
+      const ackIds = Array.from(
+        new Set(createdOrders.map((o) => o.onlineOrderId).filter(Boolean) as string[])
+      );
+      if (ackIds.length > 0) {
+        void ackOnlineOrdersApi(slug, ownerKey, ackIds);
         if (firebaseUser?.uid) {
-          void ackOnlineOrdersInFirestore(slug, freshIds);
+          void ackOnlineOrdersInFirestore(slug, ackIds);
         }
       }
     },
@@ -9158,6 +9724,8 @@ export const POSProvider: React.FC<{
         removeCartItem,
         updateCartItemNote,
         updateCartItemDiscount,
+        updateCartItemNegotiatedPrice,
+        updateCartItemUnit,
         updateCartItemVariant,
         updateCartItemModifiers,
         setCartItemCommissionEmployee,
@@ -9233,6 +9801,7 @@ export const POSProvider: React.FC<{
         upsertIngredient,
         addStockPurchase,
         performStockOpname,
+        addStockMovement,
         adjustCOABalance,
         recordZakatPayment,
         upsertUser,

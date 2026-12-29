@@ -24,6 +24,7 @@ import {
 import { usePOS } from '../context/POSContext';
 import { MENU_CATEGORIES } from '../data/initialData';
 import {
+  EscPosFontMode,
   LabelPaperSize,
   NetworkTransportMode,
   PrinterArea,
@@ -31,6 +32,9 @@ import {
   PrinterModule,
   PrinterSlotConfig,
   PrinterType,
+  ReceiptFontFamily,
+  ReceiptFontSize,
+  ReceiptTemplateId,
   TenantPrintJob,
 } from '../types/pos';
 import { useBluetoothPrinter } from '../utils/bluetoothPrinter';
@@ -663,6 +667,235 @@ export const PrinterSettingsPanel: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Receipt Template & Printer Font Settings */}
+      {(() => {
+        const activeTemplate: ReceiptTemplateId = state.settings.receiptTemplate || 'classic';
+        const activeFontSize: ReceiptFontSize = state.settings.receiptFontSize || 'normal';
+        const activeFontFamily: ReceiptFontFamily = state.settings.receiptFontFamily || 'mono';
+        const activeEscMode: EscPosFontMode = state.settings.escposFontMode || 'font_a';
+
+        const templates: Array<{ id: ReceiptTemplateId; title: string; desc: string }> = [
+          { id: 'classic', title: 'Klasik', desc: 'Standar kasir garis putus-putus' },
+          { id: 'compact', title: 'Kompak', desc: 'Hemat kertas & spasi rapat' },
+          { id: 'modern', title: 'Modern', desc: 'Header tegas dengan garis solid' },
+          { id: 'warung', title: 'Toko / Warung', desc: 'Tampilkan tag Nego, Grosir & Hemat' },
+        ];
+        const fontSizes: Array<{ id: ReceiptFontSize; label: string }> = [
+          { id: 'small', label: 'Kecil' },
+          { id: 'normal', label: 'Normal' },
+          { id: 'large', label: 'Besar' },
+        ];
+        const fontFamilies: Array<{ id: ReceiptFontFamily; label: string; sampleClass: string }> = [
+          { id: 'mono', label: 'Monospace', sampleClass: 'font-mono' },
+          { id: 'sans', label: 'Sans-Serif', sampleClass: 'font-sans' },
+          { id: 'serif', label: 'Serif', sampleClass: 'font-serif' },
+        ];
+        const escModes: Array<{ id: EscPosFontMode; label: string; hint: string }> = [
+          { id: 'font_a', label: 'Font A (Standar)', hint: '32 / 48 kolom · jelas & seimbang' },
+          { id: 'font_b', label: 'Font B (Padat)', hint: '42 / 64 kolom · kecil & hemat kertas' },
+          { id: 'double_w', label: 'Tinggi Ganda', hint: 'Header & TOTAL diperbesar agar jelas' },
+        ];
+
+        const previewFontClass =
+          activeFontFamily === 'sans'
+            ? 'font-sans'
+            : activeFontFamily === 'serif'
+            ? 'font-serif'
+            : 'font-mono';
+        const previewSizeClass =
+          activeFontSize === 'small'
+            ? 'text-[10px]'
+            : activeFontSize === 'large'
+            ? 'text-[13px]'
+            : 'text-[11px]';
+        const previewBorderClass =
+          activeTemplate === 'modern'
+            ? 'border-b-2 border-slate-800'
+            : activeTemplate === 'compact'
+            ? 'border-b border-dotted border-slate-400'
+            : 'border-b border-dashed border-slate-400';
+
+        return (
+          <div className="bg-white/95 rounded-2xl border border-white/90 ring-1 ring-blue-200/50 shadow-sm p-5 sm:p-6 space-y-5">
+            <div>
+              <h3 className="text-lg font-extrabold text-slate-900">Tampilan &amp; Font Struk</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Pilih template struk, ukuran/jenis huruf preview &amp; PDF, serta mode font printer thermal ESC/POS.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-[1fr_240px] gap-5">
+              <div className="space-y-4">
+                {/* Template Struk */}
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-slate-700">Template Struk</label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {templates.map((tpl) => {
+                      const active = activeTemplate === tpl.id;
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => updateSettings({ receiptTemplate: tpl.id })}
+                          className={`rounded-xl border p-2.5 text-left transition-colors ${
+                            active
+                              ? 'border-[#1d5bd6] bg-blue-50/70 ring-1 ring-[#1d5bd6]/30'
+                              : 'border-slate-200 bg-white hover:border-blue-200 hover:bg-blue-50/30'
+                          }`}
+                        >
+                          <p className={`text-xs font-extrabold ${active ? 'text-[#1d5bd6]' : 'text-slate-900'}`}>
+                            {tpl.title}
+                          </p>
+                          <p className="text-[10px] text-slate-500 mt-0.5 leading-snug">{tpl.desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Ukuran & Jenis Font Preview/PDF */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-700">Ukuran Font (Struk &amp; PDF)</label>
+                    <div className="flex rounded-xl border border-slate-200 bg-slate-50/60 p-1 gap-1">
+                      {fontSizes.map((sz) => {
+                        const active = activeFontSize === sz.id;
+                        return (
+                          <button
+                            key={sz.id}
+                            type="button"
+                            onClick={() => updateSettings({ receiptFontSize: sz.id })}
+                            className={`flex-1 rounded-lg py-2 text-xs font-bold transition-colors ${
+                              active
+                                ? 'bg-[#1d5bd6] text-white shadow-xs'
+                                : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                            }`}
+                          >
+                            {sz.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-slate-700">Jenis Font (Struk &amp; PDF)</label>
+                    <div className="flex rounded-xl border border-slate-200 bg-slate-50/60 p-1 gap-1">
+                      {fontFamilies.map((fm) => {
+                        const active = activeFontFamily === fm.id;
+                        return (
+                          <button
+                            key={fm.id}
+                            type="button"
+                            onClick={() => updateSettings({ receiptFontFamily: fm.id })}
+                            className={`flex-1 rounded-lg py-2 text-xs font-bold transition-colors ${fm.sampleClass} ${
+                              active
+                                ? 'bg-[#1d5bd6] text-white shadow-xs'
+                                : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                            }`}
+                          >
+                            {fm.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Font Thermal ESC/POS */}
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-slate-700">
+                    Font Printer Thermal (ESC/POS)
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {escModes.map((mode) => {
+                      const active = activeEscMode === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          onClick={() => updateSettings({ escposFontMode: mode.id })}
+                          className={`rounded-xl border p-2.5 text-left transition-colors ${
+                            active
+                              ? 'border-[#1d5bd6] bg-blue-50/70 ring-1 ring-[#1d5bd6]/30'
+                              : 'border-slate-200 bg-white hover:border-blue-200 hover:bg-blue-50/30'
+                          }`}
+                        >
+                          <p className={`text-xs font-extrabold ${active ? 'text-[#1d5bd6]' : 'text-slate-900'}`}>
+                            {mode.label}
+                          </p>
+                          <p className="text-[10px] text-slate-500 mt-0.5">{mode.hint}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Mini Preview */}
+              <div className="rounded-xl bg-slate-100 border border-slate-200/80 p-3 flex flex-col justify-between">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                  Contoh Struk ({activeTemplate})
+                </p>
+                <div
+                  className={`bg-white border border-slate-200 rounded-lg shadow-xs text-slate-900 ${previewFontClass} ${previewSizeClass} ${
+                    activeTemplate === 'compact' ? 'p-2.5 leading-tight' : 'p-3 leading-snug'
+                  }`}
+                >
+                  <div className={`text-center pb-1.5 mb-1.5 ${previewBorderClass}`}>
+                    <p
+                      className={`font-extrabold ${
+                        activeEscMode === 'double_w' ? 'text-sm tracking-wide' : 'text-[12px]'
+                      }`}
+                    >
+                      {state.settings.outletName || 'EZ POS'}
+                    </p>
+                    {activeTemplate !== 'compact' && (
+                      <p className="text-[9px] text-slate-500 truncate">
+                        {state.settings.outletAddress || 'Jl. Contoh Outlet No. 1'}
+                      </p>
+                    )}
+                  </div>
+                  <div className={`space-y-1 pb-1.5 mb-1.5 ${previewBorderClass}`}>
+                    <div>
+                      <p className="font-bold">Rokok Surya (Batang)</p>
+                      <div className="flex justify-between">
+                        <span>
+                          5 x Rp2.000
+                          {activeTemplate === 'warung' ? ' [GROSIR]' : ''}
+                        </span>
+                        <span>Rp10.000</span>
+                      </div>
+                    </div>
+                    <div>
+                      <p className="font-bold">Kopi Susu</p>
+                      <div className="flex justify-between">
+                        <span>1 x Rp15.000</span>
+                        <span>Rp15.000</span>
+                      </div>
+                      {activeTemplate === 'warung' && (
+                        <p className="text-[9px] text-slate-500">Hemat Nego: -Rp3.000</p>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    className={`flex justify-between font-extrabold ${
+                      activeEscMode === 'double_w' ? 'text-sm' : ''
+                    }`}
+                  >
+                    <span>TOTAL</span>
+                    <span>Rp25.000</span>
+                  </div>
+                  <p className="text-center text-[9px] text-slate-500 mt-2">
+                    Terima kasih telah berbelanja!
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Collapsible Secondary Tools: Ticket Log & LAN Bridge */}
       <div className="bg-white/90 rounded-2xl border border-white/90 ring-1 ring-blue-200/45 shadow-sm overflow-hidden divide-y divide-slate-100">
