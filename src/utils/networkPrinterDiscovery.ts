@@ -33,7 +33,8 @@ export async function discoverNetworkPrinters(options?: {
       signal: ctrl?.signal,
     });
     if (timer) clearTimeout(timer);
-    if (res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
         printers?: Array<{ ip: string; port: number; source?: string }>;
@@ -70,7 +71,7 @@ export async function discoverNetworkPrinters(options?: {
     printers: fallbackList,
     message:
       fallbackList.length > 0
-        ? `Menampilkan ${fallbackList.length} IP printer tersimpan.`
-        : 'Tidak dapat memindai LAN dari browser ini. Masukkan IP printer jaringan (contoh: 192.168.1.100).',
+        ? `Menampilkan ${fallbackList.length} IP printer tersimpan. Browser web tidak bisa memindai jaringan lokal otomatis; Anda bisa langsung ketik IP printer lalu Simpan.`
+        : 'Browser web/cloud tidak dapat memindai LAN otomatis. Langsung ketik IP printer dari struk self-test (contoh: 192.168.1.100) lalu klik Simpan.',
   };
 }

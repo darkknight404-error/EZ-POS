@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Bluetooth,
   Cable,
@@ -74,6 +75,20 @@ function moduleToConnectionType(mod: PrinterModule): PrinterConnectionType {
   if (mod === 'usb') return 'USB';
   if (mod === 'wifi') return 'WiFi';
   return 'LAN';
+}
+
+function normalizeLanIpAndPort(rawIp: string, fallbackPort = 9100): { ip: string; port: number } {
+  let clean = (rawIp || '').trim();
+  clean = clean.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
+  const colonIdx = clean.lastIndexOf(':');
+  if (colonIdx > 0 && /^\d+$/.test(clean.slice(colonIdx + 1))) {
+    const parsedPort = Number(clean.slice(colonIdx + 1));
+    return {
+      ip: clean.slice(0, colonIdx).trim(),
+      port: parsedPort > 0 && parsedPort <= 65535 ? parsedPort : fallbackPort,
+    };
+  }
+  return { ip: clean, port: fallbackPort };
 }
 
 type ModalTarget =
@@ -335,17 +350,26 @@ export const PrinterSettingsPanel: React.FC = () => {
     }
   };
 
-  const handleModalSave = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleModalSave = (e?: React.FormEvent | React.MouseEvent) => {
+    e?.preventDefault();
+    e?.stopPropagation();
     if (!modal) return;
+    const rawIp = modal.draft.ipAddress || '';
+    const parsedNet = normalizeLanIpAndPort(rawIp, Number(modal.draft.port) || 9100);
     if (modal.kind === 'slot') {
+      const mod = modal.draft.printerModule || 'bluetooth_general';
       const hasDevice = Boolean(
         modal.draft.bluetoothDeviceId ||
-          modal.draft.ipAddress?.trim() ||
+          parsedNet.ip ||
           modal.draft.usbDeviceId
       );
       const nextDraft: PrinterSlotConfig = {
         ...modal.draft,
+        printerModule: mod,
+        ...(isNetworkModule(mod)
+          ? { ipAddress: parsedNet.ip, port: parsedNet.port }
+          : { ipAddress: parsedNet.ip }),
+        bridgeUrl: (modal.draft.bridgeUrl || 'http://localhost:9101/print').trim(),
         enabled:
           modal.slotKey === 'label'
             ? Boolean(modal.draft.autoPrintOnOrder || hasDevice)
@@ -376,8 +400,8 @@ export const PrinterSettingsPanel: React.FC = () => {
       printerModule: mod,
       connectionType: moduleToConnectionType(mod),
       printerType: modal.draft.printerType || 'thermal',
-      ipAddress: (modal.draft.ipAddress || '').trim(),
-      port: Number(modal.draft.port) || 9100,
+      ipAddress: parsedNet.ip,
+      port: parsedNet.port,
       bridgeUrl: (modal.draft.bridgeUrl || 'http://localhost:9101/print').trim(),
       copyCount: Math.max(1, Math.min(10, Math.round(modal.draft.copyCount || 1))),
       feedLines: Math.max(0, Math.min(10, Math.round(modal.draft.feedLines || 0))),
@@ -1055,13 +1079,32 @@ export const PrinterSettingsPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Simple "Pilih Printer" Modal */}
-      {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-3 sm:p-4">
-          <form
-            onSubmit={handleModalSave}
-            className="w-full max-w-lg max-h-[92vh] rounded-2xl bg-white border border-blue-200/75 shadow-2xl flex flex-col overflow-hidden"
+      {/* Simple "Pilih Printer" Modal (Portaled to document.body to avoid nesting inside SettingsView's <form>) */}
+      {modal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-3 sm:p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setModal(null);
+            }}
           >
+            <div
+              role="dialog"
+              aria-modal="true"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setModal(null);
+                if (
+                  e.key === 'Enter' &&
+                  e.target instanceof HTMLInputElement &&
+                  e.target.type !== 'checkbox'
+                ) {
+                  e.preventDefault();
+                  handleModalSave();
+                }
+              }}
+              className="w-full max-w-lg max-h-[92vh] rounded-2xl bg-white border border-blue-200/75 shadow-2xl flex flex-col overflow-hidden"
+            >
             {/* Header */}
             <div className="bg-[#1d5bd6] px-5 py-4 flex items-center justify-between text-white shrink-0">
               <div className="min-w-0">
@@ -1327,6 +1370,26 @@ export const PrinterSettingsPanel: React.FC = () => {
                       />
                     )}
                   </div>
+
+                  <p className="text-[11px] leading-relaxed text-slate-600 bg-blue-50/70 border border-blue-200/60 rounded-lg px-3 py-2">
+                    {(modal.draft.transportMode || 'bridge') === 'rawbt' ? (
+                      <>
+                        Ketik IP printer dari struk self-test (misal <strong className="font-mono-num">192.168.1.100</strong>) — tidak wajib klik Pindai IP. Mode <strong>RawBT</strong> cocok untuk HP/Tablet Android (langsung jalan dari Vercel/HTTPS).
+                      </>
+                    ) : (modal.draft.transportMode || 'bridge') === 'epos' ? (
+                      <>
+                        Ketik IP printer Epson ePOS (misal <strong className="font-mono-num">192.168.1.100</strong>). Pastikan fitur ePOS-Print aktif; pada HTTPS (Vercel) browser dapat memblokir HTTP lokal.
+                      </>
+                    ) : (modal.draft.transportMode || 'bridge') === 'queue' ? (
+                      <>
+                        Tiket disimpan ke antrean cetak lokal tanpa mengirim langsung ke jaringan.
+                      </>
+                    ) : (
+                      <>
+                        Ketik IP printer langsung dari struk self-test (misal <strong className="font-mono-num">192.168.1.100</strong>, port <strong className="font-mono-num">9100</strong>). Mode <strong>Bridge</strong> butuh script <em>bridge-printer.mjs</em> berjalan di PC/Termux pada WiFi yang sama (bisa di-copy di bagian bawah halaman ini).
+                      </>
+                    )}
+                  </p>
                 </div>
               )}
 
@@ -1634,15 +1697,17 @@ export const PrinterSettingsPanel: React.FC = () => {
                 Batal
               </button>
               <button
-                type="submit"
+                type="button"
+                onClick={handleModalSave}
                 className="rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-6 py-2.5 text-sm font-bold text-white min-h-[44px]"
               >
                 Simpan
               </button>
             </div>
-          </form>
-        </div>
-      )}
+          </div>
+        </div>,
+          document.body
+        )}
 
       {/* Ticket Preview Modal */}
       {previewJob && (

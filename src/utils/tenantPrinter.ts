@@ -224,8 +224,18 @@ export async function sendBytesViaNetwork(
     };
   }
 
+  const cleanLanTarget = (raw: string, fallbackPort = 9100) => {
+    const stripped = (raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').trim();
+    const idx = stripped.lastIndexOf(':');
+    if (idx > 0 && /^\d+$/.test(stripped.slice(idx + 1))) {
+      const p = Number(stripped.slice(idx + 1));
+      return { ip: stripped.slice(0, idx).trim(), port: p > 0 && p <= 65535 ? p : fallbackPort };
+    }
+    return { ip: stripped, port: fallbackPort };
+  };
+
   if (printer.transportMode === 'epos') {
-    const ipTrimmed = (printer.ipAddress || '').trim();
+    const { ip: ipTrimmed } = cleanLanTarget(printer.ipAddress || '', printer.port || 9100);
     if (!ipTrimmed) {
       return {
         status: 'failed',
@@ -265,7 +275,10 @@ export async function sendBytesViaNetwork(
   }
 
   // Default: bridge mode (Node LAN Bridge -> TCP 9100)
-  const ipTrimmed = (printer.ipAddress || '').trim();
+  const { ip: ipTrimmed, port: resolvedPort } = cleanLanTarget(
+    printer.ipAddress || '',
+    printer.port || 9100
+  );
   if (!ipTrimmed) {
     return {
       status: 'failed',
@@ -274,7 +287,7 @@ export async function sendBytesViaNetwork(
     };
   }
 
-  const bridgeUrl = printer.bridgeUrl || 'http://localhost:9101/print';
+  const bridgeUrl = (printer.bridgeUrl || 'http://localhost:9101/print').trim();
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), 6500) : null;
   try {
@@ -284,7 +297,7 @@ export async function sendBytesViaNetwork(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ip: ipTrimmed,
-        port: printer.port || 9100,
+        port: resolvedPort,
         dataBase64: uint8ToBase64(bytes),
       }),
     });
