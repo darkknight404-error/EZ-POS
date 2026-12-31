@@ -52,7 +52,7 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String DEFAULT_SERVER_URL = "https://ez-pos-blush.vercel.app";
+    private static final String DEFAULT_SERVER_URL = "https://ezpos-kasir.vercel.app";
     private static final String PREFS_NAME = "ezpos_native_prefs";
     private static final String KEY_LAST_VERSION_CODE = "last_version_code";
     private static final int REQ_CAMERA = 1001;
@@ -260,7 +260,7 @@ public class MainActivity extends AppCompatActivity {
     private boolean isTrustedHost(String host) {
         if (host == null || host.isEmpty()) return false;
         String h = host.toLowerCase(Locale.ROOT);
-        return h.equals("ez-pos-blush.vercel.app")
+        return h.equals("ezpos-kasir.vercel.app")
                 || h.endsWith(".vercel.app")
                 || h.equals("localhost")
                 || h.equals("127.0.0.1");

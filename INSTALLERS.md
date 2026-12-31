@@ -1,6 +1,6 @@
 # EZ POS — Installer Windows (.msi) & Android (.apk)
 
-Aplikasi desktop Windows (`.msi`) dan Android (`.apk`) tetap terhubung ke server & database cloud yang sama (`https://ez-pos-blush.vercel.app` + Firestore), sekaligus membuka akses **cetak LAN/WiFi langsung (TCP port 9100)** dan **Pindai IP otomatis** tanpa perlu menjalankan script `bridge-printer.mjs`.
+Aplikasi desktop Windows (`.msi`) dan Android (`.apk`) tetap terhubung ke server & database cloud yang sama (`https://ezpos-kasir.vercel.app` + Firestore), sekaligus membuka akses **cetak LAN/WiFi langsung (TCP port 9100)** dan **Pindai IP otomatis** tanpa perlu menjalankan script `bridge-printer.mjs`.
 
 ## Cara Build Otomatis di GitHub
 

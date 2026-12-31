@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 
-const DEFAULT_SERVER_URL = process.env.EZPOS_URL || 'https://ez-pos-blush.vercel.app';
-const ALLOWED_HOST_SUFFIXES = ['ez-pos-blush.vercel.app', 'vercel.app', 'localhost', '127.0.0.1'];
+const DEFAULT_SERVER_URL = process.env.EZPOS_URL || 'https://ezpos-kasir.vercel.app';
+const ALLOWED_HOST_SUFFIXES = ['ezpos-kasir.vercel.app', 'vercel.app', 'localhost', '127.0.0.1'];
 const CONFIG_PATH = () => path.join(app.getPath('userData'), 'server-config.json');
 
 function readServerUrl() {
