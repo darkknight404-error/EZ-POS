@@ -128,3 +128,79 @@
     color: #0f172a !important;
   }
 }
+
+/* Startup Splash Animations */
+@keyframes ezSplashLogoIn {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.76);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(-4px) scale(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ezSplashRing {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  35% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+
+@keyframes ezSplashTextIn {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ezSplashBar {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.ez-splash-logo {
+  animation: ezSplashLogoIn 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ez-splash-ring {
+  animation: ezSplashRing 1050ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+}
+
+.ez-splash-text {
+  animation: ezSplashTextIn 540ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+}
+
+.ez-splash-bar {
+  animation: ezSplashBar 1100ms cubic-bezier(0.4, 0, 0.2, 1) 180ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ez-splash-logo,
+  .ez-splash-ring,
+  .ez-splash-text,
+  .ez-splash-bar {
+    animation: none !important;
+  }
+}
+

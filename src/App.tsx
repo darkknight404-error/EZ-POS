@@ -10,6 +10,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { ApprovalRequestModal } from './components/ApprovalRequestModal';
+import { AppSplash } from './components/AppSplash';
 import { BackOfficePortal } from './components/BackOfficePortal';
 import { BillPanel } from './components/BillPanel';
 import { CustomerDisplayView } from './components/CustomerDisplayView';
@@ -1054,6 +1055,7 @@ export default function App() {
       <FirebaseErrorBoundary>
         <POSProvider standaloneBackOffice>
           <BackOfficePortal />
+          <AppSplash />
         </POSProvider>
       </FirebaseErrorBoundary>
     );
@@ -1063,6 +1065,7 @@ export default function App() {
     <FirebaseErrorBoundary>
       <POSProvider>
         <POSShell />
+        <AppSplash />
       </POSProvider>
     </FirebaseErrorBoundary>
   );
