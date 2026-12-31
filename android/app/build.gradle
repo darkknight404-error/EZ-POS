@@ -14,8 +14,8 @@ android {
         applicationId "com.ezpos.kasir"
         minSdk 24
         targetSdk 34
-        versionCode 2164
-        versionName "2.16.4"
+        versionCode 2165
+        versionName "2.16.5"
     }
 
     flavorDimensions "app"

@@ -965,6 +965,255 @@ export function buildEscPosShiftReport(
   return out;
 }
 
+export function buildEscPosSalesSummary(
+  summary: SalesSummaryReportData,
+  settings: POSSettings,
+  mode: SalesSummaryMode = 'detail',
+  paperSize: '58mm' | '80mm' = '58mm',
+  prefsOverride?: BluetoothPrinterPrefs
+): Uint8Array {
+  const prefs = prefsOverride || getBluetoothPrefs();
+  const cols = paperSize === '80mm' ? 48 : 32;
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const push = (...bytes: number[]) => chunks.push(new Uint8Array(bytes));
+  const text = (str: string) => chunks.push(enc.encode(`${sanitizeAscii(str)}\n`));
+  const sep = () => text('-'.repeat(cols));
+
+  push(0x1b, 0x40);
+  push(0x1b, 0x61, 0x01, 0x1b, 0x45, 0x01);
+  text(settings.outletName || summary.outletName || 'EZ POS');
+  text('RINGKASAN PENJUALAN');
+  push(0x1b, 0x45, 0x00);
+  text(summary.periodLabel);
+  text(mode === 'ringkas' ? 'Mode: Ringkas' : 'Mode: Detail');
+  push(0x1b, 0x61, 0x00);
+  sep();
+
+  // 1. Keuangan
+  text(padLine('Total Penjualan', formatRupiah(summary.totalPenjualan), cols));
+  text(padLine('Total Diskon', `-(${formatRupiah(summary.totalDiskon)})`, cols));
+  text(padLine('Biaya Layanan', formatRupiah(summary.totalBiayaLayanan), cols));
+  text(padLine('Total Pajak', formatRupiah(summary.totalPajak), cols));
+  text(padLine('Pembulatan', formatRupiah(summary.totalPembulatan), cols));
+  push(0x1b, 0x45, 0x01);
+  text(padLine('Total', formatRupiah(summary.totalAkhir), cols));
+  push(0x1b, 0x45, 0x00);
+  sep();
+
+  // 2. Invoices
+  push(0x1b, 0x45, 0x01);
+  text('INVOICES');
+  push(0x1b, 0x45, 0x00);
+  text(padLine('Jumlah Invoices', String(summary.jumlahInvoices), cols));
+  text(padLine('Rata2 Tagihan/Inv', formatRupiah(summary.rataRataTagihanPerInv), cols));
+  sep();
+
+  // 3. Pembatalan
+  push(0x1b, 0x45, 0x01);
+  text('RINGKASAN PEMBATALAN');
+  push(0x1b, 0x45, 0x00);
+  text(padLine('Jumlah Invoices', String(summary.voidJumlahInvoices), cols));
+  text(
+    padLine(
+      summary.voidJumlahItemQty > 0 ? `Jml Item (${summary.voidJumlahItemQty}x)` : 'Jumlah Item',
+      formatRupiah(summary.voidJumlahItemNominal),
+      cols
+    )
+  );
+  push(0x1b, 0x45, 0x01);
+  text(padLine('Total Batal', formatRupiah(summary.voidTotal), cols));
+  push(0x1b, 0x45, 0x00);
+  sep();
+
+  // 4. Tipe Penjualan
+  push(0x1b, 0x45, 0x01);
+  text('TIPE PENJUALAN');
+  push(0x1b, 0x45, 0x00);
+  if (summary.salesByType.length === 0) {
+    text(padLine('Normal', formatRupiah(0), cols));
+  } else {
+    for (const row of summary.salesByType) {
+      text(padLine(row.label, formatRupiah(row.total), cols));
+    }
+  }
+  push(0x1b, 0x45, 0x01);
+  text(padLine('Total', formatRupiah(summary.salesByTypeTotal), cols));
+  push(0x1b, 0x45, 0x00);
+  sep();
+
+  // 5. Tamu
+  push(0x1b, 0x45, 0x01);
+  text('RINGKASAN TAMU');
+  push(0x1b, 0x45, 0x00);
+  text(padLine('Total Tamu', String(summary.totalTamu), cols));
+  text(padLine('Rata2 Orang/Hari', summary.rataRataOrangPerHari.toFixed(2), cols));
+  text(padLine('Rata2 Jual/Orang', formatRupiah(summary.rataRataPenjualanPerOrang), cols));
+  sep();
+
+  // 6. Pembayaran
+  push(0x1b, 0x45, 0x01);
+  text('METODE PEMBAYARAN');
+  push(0x1b, 0x45, 0x00);
+  if (summary.paymentRows.length === 0) {
+    text(padLine('Belum ada bayar (0)', formatRupiah(0), cols));
+  } else {
+    for (const pm of summary.paymentRows) {
+      text(padLine(`${pm.method} (${pm.count})`, formatRupiah(pm.amount), cols));
+    }
+  }
+  text(padLine(`Total Penjualan (${summary.jumlahInvoices})`, formatRupiah(summary.totalAkhir), cols));
+  push(0x1b, 0x45, 0x01);
+  text(padLine('Total', formatRupiah(summary.totalPaymentAmount), cols));
+  push(0x1b, 0x45, 0x00);
+  sep();
+
+  // 7. Kategori / Produk
+  if (mode === 'ringkas') {
+    push(0x1b, 0x45, 0x01);
+    text('KATEGORI (GROSS)');
+    push(0x1b, 0x45, 0x00);
+    if (summary.productGroups.length === 0) {
+      text('Belum ada produk terjual');
+    } else {
+      for (const grp of summary.productGroups) {
+        text(padLine(`${grp.category} (${grp.totalQty}x)`, formatRupiah(grp.totalGross), cols));
+      }
+      push(0x1b, 0x45, 0x01);
+      text(padLine(`Total (${summary.totalProductQty}x)`, formatRupiah(summary.totalProductGross), cols));
+      push(0x1b, 0x45, 0x00);
+    }
+  } else {
+    push(0x1b, 0x45, 0x01);
+    text('PRODUK TERJUAL (GROSS)');
+    push(0x1b, 0x45, 0x00);
+    if (summary.productGroups.length === 0) {
+      text('Belum ada produk terjual');
+    } else {
+      for (const grp of summary.productGroups) {
+        push(0x1b, 0x45, 0x01);
+        text(grp.category);
+        push(0x1b, 0x45, 0x00);
+        for (const it of grp.items) {
+          text(it.name);
+          text(padLine(` ${it.priceTier} (${it.qty}x)`, formatRupiah(it.gross), cols));
+        }
+        push(0x1b, 0x45, 0x01);
+        text(padLine(`Total (${grp.totalQty}x)`, formatRupiah(grp.totalGross), cols));
+        push(0x1b, 0x45, 0x00);
+      }
+    }
+  }
+  sep();
+
+  if (summary.totalExpenses > 0) {
+    text(padLine('Total Pengeluaran', formatRupiah(summary.totalExpenses), cols));
+  }
+  push(0x1b, 0x61, 0x01);
+  text(`Dicetak: ${formatDateTime(new Date().toISOString())}`);
+  push(0x1b, 0x61, 0x00);
+  text('\n\n');
+  if (prefs.autoCut) {
+    push(0x1d, 0x56, 0x41, 0x03);
+  }
+
+  const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+export interface StockCardEscPosPayload {
+  startDate: string;
+  endDate: string;
+  totalIn?: number;
+  totalOut?: number;
+  totalSale: number;
+  movements: Array<{
+    createdAt: string;
+    targetName: string;
+    label: string;
+    qtyChangeText: string;
+    qtyAfterText: string;
+    note?: string;
+  }>;
+}
+
+export function buildEscPosStockCard(
+  payload: StockCardEscPosPayload,
+  settings: POSSettings,
+  paperSize: '58mm' | '80mm' = '58mm',
+  prefsOverride?: BluetoothPrinterPrefs
+): Uint8Array {
+  const prefs = prefsOverride || getBluetoothPrefs();
+  const cols = paperSize === '80mm' ? 48 : 32;
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const push = (...bytes: number[]) => chunks.push(new Uint8Array(bytes));
+  const text = (str: string) => chunks.push(enc.encode(`${sanitizeAscii(str)}\n`));
+  const sep = () => text('-'.repeat(cols));
+
+  push(0x1b, 0x40);
+  push(0x1b, 0x61, 0x01, 0x1b, 0x45, 0x01);
+  text(settings.outletName || 'EZ POS');
+  text('LAPORAN KARTU STOK');
+  push(0x1b, 0x45, 0x00);
+  text(`${payload.startDate} s/d ${payload.endDate}`);
+  push(0x1b, 0x61, 0x00);
+  sep();
+
+  if (payload.totalIn !== undefined) {
+    text(padLine('Total Stok Masuk', `+${payload.totalIn}`, cols));
+  }
+  if (payload.totalOut !== undefined) {
+    text(padLine('Stok Keluar Manual', `-${payload.totalOut}`, cols));
+  }
+  text(padLine('Keluar Penjualan', `-${payload.totalSale}`, cols));
+  text(padLine('Jumlah Mutasi', String(payload.movements.length), cols));
+  sep();
+
+  if (payload.movements.length === 0) {
+    text('Belum ada mutasi stok');
+  } else {
+    const shown = payload.movements.slice(0, 80);
+    for (const mv of shown) {
+      push(0x1b, 0x45, 0x01);
+      text(mv.targetName);
+      push(0x1b, 0x45, 0x00);
+      text(padLine(`${mv.label}`, mv.qtyChangeText, cols));
+      text(padLine(formatDateTime(mv.createdAt).slice(0, 16), `Sisa ${mv.qtyAfterText}`, cols));
+      if (mv.note && mv.note !== '-') {
+        text(`Ket: ${mv.note}`);
+      }
+    }
+    if (payload.movements.length > shown.length) {
+      text(`... dan ${payload.movements.length - shown.length} mutasi lainnya`);
+    }
+  }
+
+  sep();
+  push(0x1b, 0x61, 0x01);
+  text(`Dicetak: ${formatDateTime(new Date().toISOString())}`);
+  push(0x1b, 0x61, 0x00);
+  text('\n\n');
+  if (prefs.autoCut) {
+    push(0x1d, 0x56, 0x41, 0x03);
+  }
+
+  const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
 export function useBluetoothPrinter() {
   const [, setTick] = useState(0);
   const [prefs, setPrefs] = useState<BluetoothPrinterPrefs>(() => getBluetoothPrefs());

@@ -1,6 +1,6 @@
 {
   "name": "ez-pos-desktop",
-  "version": "2.16.4",
+  "version": "2.16.5",
   "description": "EZ POS Windows Desktop Application with direct TCP 9100 LAN printer support",
   "main": "main.cjs",
   "private": true,

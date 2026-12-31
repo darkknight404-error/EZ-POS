@@ -3,6 +3,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Download,
+  Loader2,
   Package,
   Plus,
   Printer,
@@ -12,8 +13,9 @@ import {
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { StockMovement, StockMovementType } from '../types/pos';
+import { buildEscPosStockCard, useBluetoothPrinter } from '../utils/bluetoothPrinter';
 import { formatDateTime, formatRupiah } from '../utils/format';
-import { printHtmlDocument } from '../utils/nativePrint';
+import { dispatchBytesToSlot, resolvePrinterSlotConfig } from '../utils/printerDispatcher';
 import {
   formatMultiUnitStock,
   formatSignedStockDelta,
@@ -72,13 +74,20 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
   onChangeStartDate,
   onChangeEndDate,
 }) => {
-  const { state, currentUser, addStockMovement, notify } = usePOS();
+  const { state, currentUser, addStockMovement, notify, triggerPrinterAlert } = usePOS();
+  const bt = useBluetoothPrinter();
   const canViewStockIn = currentUser?.permissions?.canViewStockIn !== false;
   const canViewStockOut = currentUser?.permissions?.canViewStockOut !== false;
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | StockMovementType>('all');
   const [selectedItemKey, setSelectedItemKey] = useState<string>('all');
   const [showModal, setShowModal] = useState(false);
+  const [printingStock, setPrintingStock] = useState(false);
+
+  const mainSlot = useMemo(
+    () => resolvePrinterSlotConfig(state.settings, 'main', state.printerAreas),
+    [state.settings, state.printerAreas]
+  );
 
   // Modal state
   const [formTargetType, setFormTargetType] = useState<'product' | 'ingredient'>('product');
@@ -211,46 +220,42 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
     notify('Kartu stok berhasil diekspor ke Excel.', 'success');
   };
 
-  const handlePrintStockCard = () => {
-    const escapeHtml = (s: string) =>
-      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const htmlRows = filteredMovements
-      .map(
-        (mv) => `
-      <tr>
-        <td>${escapeHtml(formatDateTime(mv.createdAt))}</td>
-        <td>${escapeHtml(mv.targetName)}</td>
-        <td>${escapeHtml(MOVEMENT_META[mv.movementType]?.label || mv.movementType)}</td>
-        <td style="text-align:right">${escapeHtml(formatStockNumber(mv.qtyBefore))} ${escapeHtml(mv.unit)}</td>
-        <td style="text-align:right;font-weight:700;color:${mv.qtyChange >= 0 ? '#047857' : '#be123c'}">${escapeHtml(formatSignedStockDelta(mv.qtyChange, mv.unit))}</td>
-        <td style="text-align:right;font-weight:700">${escapeHtml(formatStockNumber(mv.qtyAfter))} ${escapeHtml(mv.unit)}</td>
-        <td>${mv.reference ? `[${escapeHtml(mv.reference)}] ` : ''}${escapeHtml(mv.note || '-')}</td>
-      </tr>`
-      )
-      .join('');
-    const html = `<!doctype html>
-<html lang="id"><head><meta charset="utf-8"><title>Kartu Stok ${escapeHtml(state.settings.outletName)}</title>
-<style>
-  @page { size: auto; margin: 10mm; }
-  body { font-family: Arial, sans-serif; padding: 12px; color: #0f172a; margin: 0; background: #fff; }
-  h2 { margin: 0 0 4px; font-size: 18px; }
-  p { margin: 0 0 14px; font-size: 12px; color: #475569; }
-  table { width: 100%; border-collapse: collapse; font-size: 11px; }
-  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-  th { background: #eff6ff; color: #1e3a8a; }
-</style></head><body>
-<h2>Kartu Stok — ${escapeHtml(state.settings.outletName)}</h2>
-<p>Periode: ${escapeHtml(startDate)} s/d ${escapeHtml(endDate)} · Total mutasi: ${filteredMovements.length}</p>
-<table>
-  <thead><tr>
-    <th>Waktu</th><th>Item</th><th>Jenis</th><th>Sebelum</th><th>Mutasi</th><th>Sesudah</th><th>Catatan</th>
-  </tr></thead>
-  <tbody>${htmlRows || '<tr><td colspan="7">Tidak ada data</td></tr>'}</tbody>
-</table>
-</body></html>`;
-    const ok = printHtmlDocument(`Kartu Stok ${state.settings.outletName}`, html);
-    if (!ok) {
-      notify('Gagal membuka dialog cetak. Coba gunakan fitur Export Excel.', 'error');
+  const handlePrintStockCard = async () => {
+    setPrintingStock(true);
+    try {
+      const paperSize = mainSlot.paperSize || '58mm';
+      const bytes = buildEscPosStockCard(
+        {
+          startDate,
+          endDate,
+          totalIn: canViewStockIn ? kpis.totalIn : undefined,
+          totalOut: canViewStockOut ? kpis.totalOut : undefined,
+          totalSale: kpis.totalSale,
+          movements: filteredMovements.map((mv) => ({
+            createdAt: mv.createdAt,
+            targetName: mv.targetName,
+            label: MOVEMENT_META[mv.movementType]?.label || mv.movementType,
+            qtyChangeText: formatSignedStockDelta(mv.qtyChange, mv.unit),
+            qtyAfterText: `${formatStockNumber(mv.qtyAfter)} ${mv.unit}`,
+            note: mv.reference ? `[${mv.reference}] ${mv.note || ''}`.trim() : mv.note,
+          })),
+        },
+        state.settings,
+        paperSize,
+        {
+          ...bt.prefs,
+          paperSize,
+          autoCut: mainSlot.autoCut !== false,
+          autoDisconnectAfterPrint: Boolean(mainSlot.disconnectAfterPrint),
+        }
+      );
+      const res = await dispatchBytesToSlot(mainSlot, bytes, 'Laporan Kartu Stok');
+      notify(res.message, res.ok ? 'success' : res.noPrinterConnected ? 'info' : 'error');
+      if (!res.ok && !res.noPrinterConnected) {
+        triggerPrinterAlert(res.message);
+      }
+    } finally {
+      setPrintingStock(false);
     }
   };
 
@@ -346,11 +351,16 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
           </button>
           <button
             type="button"
-            onClick={handlePrintStockCard}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200/80 bg-white hover:bg-blue-50 px-3 py-2 text-xs font-bold text-slate-700 min-h-[38px]"
+            disabled={printingStock}
+            onClick={() => void handlePrintStockCard()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200/80 bg-white hover:bg-blue-50 px-3 py-2 text-xs font-bold text-slate-700 min-h-[38px] disabled:opacity-60"
           >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Cetak</span>
+            {printingStock ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Printer className="w-3.5 h-3.5" />
+            )}
+            <span>{printingStock ? 'Mencetak...' : 'Cetak'}</span>
           </button>
         </div>
       </div>

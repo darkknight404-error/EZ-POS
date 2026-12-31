@@ -9,6 +9,7 @@ import {
   Download,
   FileText,
   Layers,
+  Loader2,
   Package,
   Plus,
   Printer,
@@ -19,6 +20,7 @@ import {
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { DailyClosingBook, Shift } from '../types/pos';
+import { buildEscPosSalesSummary, useBluetoothPrinter } from '../utils/bluetoothPrinter';
 import { getBusinessFeatures } from '../utils/businessMode';
 import {
   calcCartLineDiscount,
@@ -26,13 +28,14 @@ import {
   formatDateTime,
   formatRupiah,
 } from '../utils/format';
+import { dispatchBytesToSlot, resolvePrinterSlotConfig } from '../utils/printerDispatcher';
 import {
   buildSalesSummaryExcelRows,
   buildSalesSummaryReport,
   downloadSalesSummaryPDF,
   SalesSummaryMode,
 } from '../utils/salesSummaryReport';
-import { SalesSummarySheet, triggerSalesSummaryPrint } from './SalesSummarySheet';
+import { SalesSummarySheet } from './SalesSummarySheet';
 import { ShiftDetailPanel } from './ShiftDetailPanel';
 import { ShiftReportModal } from './ShiftReportModal';
 import { computeShiftReportData, exportShiftReportXlsx } from '../utils/shiftReportData';
@@ -97,9 +100,16 @@ function formatDurationLabel(startIsoOrLocal: string, endIsoOrLocal: string): st
 }
 
 export const BackOfficeReportsTab: React.FC = () => {
-  const { state, updateSettings, recordClosingBook, deleteClosingBook, notify } = usePOS();
+  const { state, updateSettings, recordClosingBook, deleteClosingBook, notify, triggerPrinterAlert } = usePOS();
+  const bt = useBluetoothPrinter();
   const { tablesEnabled } = getBusinessFeatures(state.settings);
   const savedCutoff = state.settings.businessDayCutoffTime || '00:00';
+  const [printingSummary, setPrintingSummary] = useState(false);
+
+  const mainSlot = useMemo(
+    () => resolvePrinterSlotConfig(state.settings, 'main', state.printerAreas),
+    [state.settings, state.printerAreas]
+  );
 
   const initialBounds = useMemo(() => getOperationalDayBounds(new Date(), savedCutoff), [savedCutoff]);
 
@@ -1183,11 +1193,40 @@ export const BackOfficeReportsTab: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => triggerSalesSummaryPrint()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-3.5 py-2 text-xs font-bold text-white min-h-[38px]"
+                disabled={printingSummary}
+                onClick={async () => {
+                  setPrintingSummary(true);
+                  try {
+                    const paperSize = mainSlot.paperSize || '58mm';
+                    const bytes = buildEscPosSalesSummary(
+                      salesSummaryData,
+                      state.settings,
+                      summaryMode,
+                      paperSize,
+                      {
+                        ...bt.prefs,
+                        paperSize,
+                        autoCut: mainSlot.autoCut !== false,
+                        autoDisconnectAfterPrint: Boolean(mainSlot.disconnectAfterPrint),
+                      }
+                    );
+                    const res = await dispatchBytesToSlot(mainSlot, bytes, 'Laporan Penjualan');
+                    notify(res.message, res.ok ? 'success' : res.noPrinterConnected ? 'info' : 'error');
+                    if (!res.ok && !res.noPrinterConnected) {
+                      triggerPrinterAlert(res.message);
+                    }
+                  } finally {
+                    setPrintingSummary(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-3.5 py-2 text-xs font-bold text-white min-h-[38px] disabled:opacity-60"
               >
-                <Printer className="w-4 h-4" />
-                <span>Cetak Laporan</span>
+                {printingSummary ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Printer className="w-4 h-4" />
+                )}
+                <span>{printingSummary ? 'Mencetak...' : 'Cetak Laporan'}</span>
               </button>
             </div>
           </div>

@@ -5,6 +5,7 @@ import {
   Clock,
   Download,
   FileText,
+  Loader2,
   Lock,
   Package,
   Printer,
@@ -13,7 +14,9 @@ import {
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { Shift } from '../types/pos';
+import { buildEscPosSalesSummary, useBluetoothPrinter } from '../utils/bluetoothPrinter';
 import { formatDateTime, formatRupiah } from '../utils/format';
+import { dispatchBytesToSlot, resolvePrinterSlotConfig } from '../utils/printerDispatcher';
 import {
   buildSalesSummaryExcelRows,
   buildSalesSummaryReport,
@@ -21,7 +24,7 @@ import {
   SalesSummaryMode,
 } from '../utils/salesSummaryReport';
 import { computeShiftReportData, exportShiftReportXlsx } from '../utils/shiftReportData';
-import { SalesSummarySheet, triggerSalesSummaryPrint } from './SalesSummarySheet';
+import { SalesSummarySheet } from './SalesSummarySheet';
 import { ShiftDetailPanel } from './ShiftDetailPanel';
 import { ShiftReportModal } from './ShiftReportModal';
 import { StockCardReport } from './StockCardReport';
@@ -34,9 +37,16 @@ function toInputDate(d: Date): string {
 }
 
 export const ReportsView: React.FC = () => {
-  const { state, currentUser, notify } = usePOS();
+  const { state, currentUser, notify, triggerPrinterAlert } = usePOS();
+  const bt = useBluetoothPrinter();
   const canViewReports = currentUser?.permissions?.canViewReports !== false;
   const [tab, setTab] = useState<ReportTab>('summary');
+  const [printingSummary, setPrintingSummary] = useState(false);
+
+  const mainSlot = useMemo(
+    () => resolvePrinterSlotConfig(state.settings, 'main', state.printerAreas),
+    [state.settings, state.printerAreas]
+  );
 
   const today = toInputDate(new Date());
   const weekAgo = toInputDate(new Date(Date.now() - 6 * 24 * 3600 * 1000));
@@ -165,6 +175,26 @@ export const ReportsView: React.FC = () => {
   const handleDownloadPdf = async () => {
     await downloadSalesSummaryPDF(summaryData, { mode: summaryMode });
     notify('PDF Ringkasan Penjualan berhasil diunduh.', 'success');
+  };
+
+  const handlePrintSummary = async () => {
+    setPrintingSummary(true);
+    try {
+      const paperSize = mainSlot.paperSize || '58mm';
+      const bytes = buildEscPosSalesSummary(summaryData, state.settings, summaryMode, paperSize, {
+        ...bt.prefs,
+        paperSize,
+        autoCut: mainSlot.autoCut !== false,
+        autoDisconnectAfterPrint: Boolean(mainSlot.disconnectAfterPrint),
+      });
+      const res = await dispatchBytesToSlot(mainSlot, bytes, 'Ringkasan Penjualan');
+      notify(res.message, res.ok ? 'success' : res.noPrinterConnected ? 'info' : 'error');
+      if (!res.ok && !res.noPrinterConnected) {
+        triggerPrinterAlert(res.message);
+      }
+    } finally {
+      setPrintingSummary(false);
+    }
   };
 
   const handleExportXlsx = async () => {
@@ -382,11 +412,16 @@ export const ReportsView: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => triggerSalesSummaryPrint()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#1d5bd6] to-[#1549b8] hover:from-[#1749b0] hover:to-[#113ea3] px-3.5 py-2 text-xs font-bold text-white min-h-[42px] shadow-xs"
+                disabled={printingSummary}
+                onClick={() => void handlePrintSummary()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#1d5bd6] to-[#1549b8] hover:from-[#1749b0] hover:to-[#113ea3] px-3.5 py-2 text-xs font-bold text-white min-h-[42px] shadow-xs disabled:opacity-60"
               >
-                <Printer className="w-4 h-4" />
-                <span>Cetak</span>
+                {printingSummary ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Printer className="w-4 h-4" />
+                )}
+                <span>{printingSummary ? 'Mencetak...' : 'Cetak'}</span>
               </button>
             </div>
           </div>

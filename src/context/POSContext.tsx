@@ -8733,10 +8733,37 @@ export const POSProvider: React.FC<{
               ? (payload.tables as TableItem[])
               : prev.tables,
           };
-        case 'users':
-          return Array.isArray(payload.items) && payload.items.length > 0
-            ? { ...prev, users: payload.items as User[] }
-            : prev;
+        case 'users': {
+          if (!Array.isArray(payload.items) || payload.items.length === 0) return prev;
+          const nextUsers = payload.items as User[];
+          if (standaloneBackOffice) {
+            const currentMatch = nextUsers.find(
+              (u) => u.id === prev.currentUserId && u.active && u.role === 'owner'
+            );
+            if (currentMatch) {
+              return { ...prev, users: nextUsers };
+            }
+            const cloudOwner = nextUsers.find((u) => u.active && u.role === 'owner');
+            if (cloudOwner) {
+              return {
+                ...prev,
+                users: nextUsers,
+                accountSessionActive: true,
+                currentUserId: cloudOwner.id,
+              };
+            }
+            const prevSynthetic = prev.users.find((u) => u.id === 'owner_cloud_google');
+            if (prevSynthetic) {
+              return {
+                ...prev,
+                users: [prevSynthetic, ...nextUsers],
+                accountSessionActive: true,
+                currentUserId: prevSynthetic.id,
+              };
+            }
+          }
+          return { ...prev, users: nextUsers };
+        }
         case 'customers':
           return Array.isArray(payload.items)
             ? { ...prev, customers: payload.items as Customer[] }
@@ -9417,6 +9444,8 @@ export const POSProvider: React.FC<{
             hideOrderTotal: false,
             canViewBackOfficeLink: true,
             attendanceOnly: false,
+            canViewStockIn: true,
+            canViewStockOut: true,
           },
         };
         return {

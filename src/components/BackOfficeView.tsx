@@ -149,8 +149,12 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
     notify,
   } = usePOS();
 
-  const isOwner = currentUser?.role === 'owner' || currentUser?.permissions.canAccessBackOffice;
-  const canViewReports = currentUser?.permissions?.canViewReports !== false;
+  const isOwner =
+    Boolean(standaloneMode) ||
+    currentUser?.role === 'owner' ||
+    Boolean(currentUser?.permissions?.canAccessBackOffice);
+  const canViewReports =
+    Boolean(standaloneMode) || currentUser?.permissions?.canViewReports !== false;
   const businessFeatures = getBusinessFeatures(state.settings);
   const { supportsPrinterAreas, isPercetakan } = businessFeatures;
   const [tab, setTab] = useState<BackOfficeTab>(canViewReports ? 'charts' : 'products');
