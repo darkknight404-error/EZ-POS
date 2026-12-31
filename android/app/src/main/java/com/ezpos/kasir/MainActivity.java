@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -38,8 +39,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,11 +53,14 @@ import java.util.regex.Pattern;
 public class MainActivity extends AppCompatActivity {
 
     private static final String DEFAULT_SERVER_URL = "https://ez-pos-blush.vercel.app";
+    private static final String PREFS_NAME = "ezpos_native_prefs";
+    private static final String KEY_LAST_VERSION_CODE = "last_version_code";
     private static final int REQ_CAMERA = 1001;
     private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9.:-]+$");
 
     private WebView webView;
     private ExecutorService ioExecutor;
+    private boolean needsSwCacheReset = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -77,6 +83,15 @@ public class MainActivity extends AppCompatActivity {
         root.addView(webView);
         setContentView(root);
 
+        int currentVersionCode = getCurrentVersionCode();
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        int lastVersionCode = prefs.getInt(KEY_LAST_VERSION_CODE, -1);
+        if (lastVersionCode != currentVersionCode) {
+            needsSwCacheReset = true;
+            webView.clearCache(true);
+            prefs.edit().putInt(KEY_LAST_VERSION_CODE, currentVersionCode).apply();
+        }
+
         configureWebView(webView, true);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -91,7 +106,21 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        webView.loadUrl(DEFAULT_SERVER_URL);
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-cache, no-store, must-revalidate");
+        headers.put("Pragma", "no-cache");
+        webView.loadUrl(DEFAULT_SERVER_URL, headers);
+    }
+
+    private int getCurrentVersionCode() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                return (int) getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+            }
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception ignored) {
+            return 0;
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -140,6 +169,31 @@ public class MainActivity extends AppCompatActivity {
                 } catch (Exception ignored) {
                     return false;
                 }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (!isPrimary || !needsSwCacheReset || !isTrustedUrl(url)) return;
+                needsSwCacheReset = false;
+                String cleanupJs = "(async function(){"
+                        + "try{"
+                        + "if('serviceWorker' in navigator){"
+                        + "const regs=await navigator.serviceWorker.getRegistrations();"
+                        + "await Promise.all(regs.map(r=>r.unregister()));"
+                        + "}"
+                        + "if('caches' in window){"
+                        + "const keys=await caches.keys();"
+                        + "await Promise.all(keys.map(k=>caches.delete(k)));"
+                        + "}"
+                        + "const u=new URL(location.href);"
+                        + "if(!u.searchParams.has('refreshed')){"
+                        + "u.searchParams.set('refreshed',Date.now());"
+                        + "location.replace(u.toString());"
+                        + "}"
+                        + "}catch(e){}"
+                        + "})();";
+                view.evaluateJavascript(cleanupJs, null);
             }
 
             @Override

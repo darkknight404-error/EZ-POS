@@ -313,7 +313,9 @@ app.whenReady().then(() => {
   });
 
   registerIpc();
-  createMainWindow();
+  session.defaultSession.clearCache().catch(() => {}).finally(() => {
+    createMainWindow();
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
