@@ -4834,7 +4834,7 @@ export const POSProvider: React.FC<{
         spkDeadline: existing?.spkDeadline,
         spkOperator: existing?.spkOperator,
         spkNotes: existing?.spkNotes,
-        stockDeducted: true,
+        stockDeducted: Boolean(existing?.stockDeducted),
       };
 
       setState((prev) => {
@@ -4851,20 +4851,25 @@ export const POSProvider: React.FC<{
         }
         return next;
       });
+      const finalizedPaidOrder: Order = { ...paidOrder, stockDeducted: true };
       appendLog(
         'Transaksi Lunas',
-        `${paidOrder.orderNumber} (${paymentMethod}) total ${paidOrder.total}`,
+        `${finalizedPaidOrder.orderNumber} (${paymentMethod}) total ${finalizedPaidOrder.total}`,
         'order'
       );
 
       if (state.settings.autoSync && state.settings.gasWebhookUrl.trim()) {
-        syncOrderToGAS(state.settings.gasWebhookUrl, paidOrder).then(() => {
+        syncOrderToGAS(state.settings.gasWebhookUrl, finalizedPaidOrder).then(() => {
           setPendingSyncCount(loadSyncQueue().length);
         });
       }
 
       // Dispatch newly inputted items to area printers, CO, and dedicated Label printer
-      void dispatchTenantOrder({ ...paidOrder, items: rawItemsSnapshot }, true, paidOrder.items);
+      void dispatchTenantOrder(
+        { ...finalizedPaidOrder, items: rawItemsSnapshot },
+        true,
+        finalizedPaidOrder.items
+      );
 
       // Auto-print Main receipt when payment succeeds
       const mainSlot = resolvePrinterSlotConfig(state.settings, 'main', state.printerAreas);
@@ -4873,29 +4878,35 @@ export const POSProvider: React.FC<{
           (pa) => pa.active && pa.autoPrintOnOrder && pa.printerRole === 'Main'
         );
         for (const area of mainAreas) {
-          void dispatchFullReceiptToPrinterArea(area, paidOrder, state.settings, false).then(
-            (res) => {
-              if (!res.ok && !res.noPrinterConnected) {
-                notify(res.message, 'error');
-                triggerPrinterAlert(res.message);
-              }
+          void dispatchFullReceiptToPrinterArea(
+            area,
+            finalizedPaidOrder,
+            state.settings,
+            false
+          ).then((res) => {
+            if (!res.ok && !res.noPrinterConnected) {
+              notify(res.message, 'error');
+              triggerPrinterAlert(res.message);
             }
-          );
+          });
         }
         if (mainAreas.length === 0 || Boolean(state.settings.mainPrinterConfig)) {
-          void dispatchOrderToMainSlot(paidOrder, state.settings, state.printerAreas, false).then(
-            (res) => {
-              if (!res.ok && !res.noPrinterConnected) {
-                notify(res.message, 'error');
-                triggerPrinterAlert(res.message);
-              }
+          void dispatchOrderToMainSlot(
+            finalizedPaidOrder,
+            state.settings,
+            state.printerAreas,
+            false
+          ).then((res) => {
+            if (!res.ok && !res.noPrinterConnected) {
+              notify(res.message, 'error');
+              triggerPrinterAlert(res.message);
             }
-          );
+          });
         }
       }
 
       setDraft(createEmptyDraft(state.settings.businessType || 'fnb'));
-      return paidOrder;
+      return finalizedPaidOrder;
     },
     [
       state.tables,
