@@ -1631,19 +1631,20 @@ export const PrinterSettingsPanel: React.FC = () => {
 
               {/* Simple Checkboxes */}
               <div className="space-y-2">
-                {modalType === 'thermal' && (
-                  <>
-                    <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50">
-                      <span className="text-xs font-semibold text-slate-800">Potong Otomatis</span>
-                      <input
-                        type="checkbox"
-                        checked={modal.draft.autoCut !== false}
-                        onChange={(e) => updateModalDraft({ autoCut: e.target.checked })}
-                        className="w-4 h-4 accent-[#1d5bd6]"
-                      />
-                    </label>
+                {(modalType === 'thermal' || modal.draft.labelProtocol === 'escpos') && (
+                  <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50">
+                    <span className="text-xs font-semibold text-slate-800">Potong Otomatis</span>
+                    <input
+                      type="checkbox"
+                      checked={modal.draft.autoCut !== false}
+                      onChange={(e) => updateModalDraft({ autoCut: e.target.checked })}
+                      className="w-4 h-4 accent-[#1d5bd6]"
+                    />
+                  </label>
+                )}
 
-                    <div className="rounded-xl border border-slate-200 px-3.5 py-2.5 space-y-2">
+                {modalType === 'thermal' && (
+                  <div className="rounded-xl border border-slate-200 px-3.5 py-2.5 space-y-2">
                       <label className="flex items-center justify-between gap-3 cursor-pointer">
                         <div>
                           <span className="block text-xs font-semibold text-slate-800">
@@ -1692,7 +1693,6 @@ export const PrinterSettingsPanel: React.FC = () => {
                         </div>
                       )}
                     </div>
-                  </>
                 )}
 
                 <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50">

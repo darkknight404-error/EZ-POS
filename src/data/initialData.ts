@@ -146,7 +146,7 @@ export const INITIAL_SETTINGS: POSSettings = {
     bridgeUrl: 'http://localhost:9101/print',
     disconnectAfterPrint: false,
     copyCount: 1,
-    autoCut: false,
+    autoCut: true,
     autoPrintOnOrder: false,
   } as PrinterSlotConfig,
   enableLoyaltyPoints: true,

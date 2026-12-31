@@ -293,7 +293,20 @@ export async function printRawViaBluetooth(
 
 // ESC/POS byte builder
 function sanitizeAscii(text: string): string {
-  return text.replace(/[^\x20-\x7E\n]/g, '?');
+  return (text || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, ' ')
+    .replace(/[\u00B7\u2022\u2219\u25CF\u25E6]/g, '-')
+    .replace(/[\u2013\u2014\u2015\u2212]/g, '-')
+    .replace(/[\u00D7]/g, 'x')
+    .replace(/[\u2192]/g, '->')
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u2026]/g, '...')
+    .replace(/[\u00B2]/g, '2')
+    .replace(/[\u00B3]/g, '3')
+    .replace(/[^\x20-\x7E\n]/g, '');
 }
 
 function padLine(left: string, right: string, cols: number): string {

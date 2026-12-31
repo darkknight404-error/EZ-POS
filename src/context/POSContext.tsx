@@ -164,6 +164,7 @@ import {
 } from '../utils/tenantPrinter';
 import {
   dispatchBytesToSlot,
+  dispatchMultipleJobsToSlot,
   dispatchOrderToLabelSlot,
   dispatchOrderToMainSlot,
   isBluetoothModule,
@@ -171,7 +172,7 @@ import {
   isUsbModule,
   resolvePrinterSlotConfig,
 } from '../utils/printerDispatcher';
-import { buildLabelStickerBytes } from '../utils/labelPrinter';
+import { buildLabelStickerJobs } from '../utils/labelPrinter';
 import {
   ackOnlineOrdersApi,
   ackOnlineOrdersInFirestore,
@@ -3753,29 +3754,6 @@ export const POSProvider: React.FC<{
           if (shouldDispatchCoSlot) {
             const btPrefs = getBluetoothPrefs();
             const coOrderForBytes: Order = { ...order, items: combinedItems };
-            const coBytes =
-              coSlot.printerType === 'label'
-                ? buildLabelStickerBytes(coOrderForBytes, state.settings, {
-                    labelSize: coSlot.labelSize || '40x30mm',
-                    labelProtocol: coSlot.labelProtocol || 'tspl',
-                    paperSize: coSlot.paperSize,
-                    autoCut: Boolean(coSlot.autoCut),
-                  })
-                : buildEscPosTenantTicket({
-                    tenantName: 'CHECKER (CO)',
-                    printerName: 'Printer Captain Order (CO)',
-                    orderNumber: order.orderNumber,
-                    createdAt: order.createdAt,
-                    orderType: order.orderType,
-                    tableName: order.tableName,
-                    customerName: order.customerName?.trim() || '-',
-                    cashierName: order.cashierName || currentUser?.name || 'Kasir',
-                    items: combinedItems,
-                    paperSize: coSlot.paperSize || btPrefs.paperSize,
-                    autoCut: coSlot.autoCut !== false,
-                    outletName: state.settings.outletName,
-                  });
-
             const coConnType = isUsbModule(coSlot.printerModule)
               ? ('USB' as const)
               : isNetworkModule(coSlot.printerModule)
@@ -3792,7 +3770,36 @@ export const POSProvider: React.FC<{
               ? `BT: ${coSlot.bluetoothDeviceName}`
               : 'Bluetooth Kasir';
 
-            const coRes = await dispatchBytesToSlot(coSlot, coBytes, 'Captain Order (CO)');
+            const coRes =
+              coSlot.printerType === 'label'
+                ? await dispatchMultipleJobsToSlot(
+                    coSlot,
+                    buildLabelStickerJobs(coOrderForBytes, state.settings, {
+                      labelSize: coSlot.labelSize || '40x30mm',
+                      labelProtocol: coSlot.labelProtocol || 'tspl',
+                      paperSize: coSlot.paperSize,
+                      autoCut: coSlot.autoCut !== false,
+                    }),
+                    'Captain Order (CO)'
+                  )
+                : await dispatchBytesToSlot(
+                    coSlot,
+                    buildEscPosTenantTicket({
+                      tenantName: 'CHECKER (CO)',
+                      printerName: 'Printer Captain Order (CO)',
+                      orderNumber: order.orderNumber,
+                      createdAt: order.createdAt,
+                      orderType: order.orderType,
+                      tableName: order.tableName,
+                      customerName: order.customerName?.trim() || '-',
+                      cashierName: order.cashierName || currentUser?.name || 'Kasir',
+                      items: combinedItems,
+                      paperSize: coSlot.paperSize || btPrefs.paperSize,
+                      autoCut: coSlot.autoCut !== false,
+                      outletName: state.settings.outletName,
+                    }),
+                    'Captain Order (CO)'
+                  );
             if (!coRes.ok && !coRes.noPrinterConnected) {
               createdJobs.push({
                 id: uid('tpj'),
@@ -8237,29 +8244,36 @@ export const POSProvider: React.FC<{
           total: 0,
           payments: [],
         };
-        const coBytes =
+        const res =
           coSlot.printerType === 'label'
-            ? buildLabelStickerBytes(coOrderForBytes, state.settings, {
-                labelSize: coSlot.labelSize || '40x30mm',
-                labelProtocol: coSlot.labelProtocol || 'tspl',
-                paperSize: coSlot.paperSize,
-                autoCut: Boolean(coSlot.autoCut),
-              })
-            : buildEscPosTenantTicket({
-                tenantName: 'CHECKER (CO)',
-                printerName: 'Printer Captain Order (CO)',
-                orderNumber: job.orderNumber,
-                createdAt: job.createdAt,
-                orderType: job.orderType,
-                tableName: job.tableName,
-                customerName: job.customerName,
-                cashierName: job.cashierName || 'Kasir',
-                items: job.items,
-                paperSize: coSlot.paperSize || btPrefs.paperSize,
-                autoCut: coSlot.autoCut !== false,
-                outletName: state.settings.outletName,
-              });
-        const res = await dispatchBytesToSlot(coSlot, coBytes, 'Captain Order (CO)');
+            ? await dispatchMultipleJobsToSlot(
+                coSlot,
+                buildLabelStickerJobs(coOrderForBytes, state.settings, {
+                  labelSize: coSlot.labelSize || '40x30mm',
+                  labelProtocol: coSlot.labelProtocol || 'tspl',
+                  paperSize: coSlot.paperSize,
+                  autoCut: coSlot.autoCut !== false,
+                }),
+                'Captain Order (CO)'
+              )
+            : await dispatchBytesToSlot(
+                coSlot,
+                buildEscPosTenantTicket({
+                  tenantName: 'CHECKER (CO)',
+                  printerName: 'Printer Captain Order (CO)',
+                  orderNumber: job.orderNumber,
+                  createdAt: job.createdAt,
+                  orderType: job.orderType,
+                  tableName: job.tableName,
+                  customerName: job.customerName,
+                  cashierName: job.cashierName || 'Kasir',
+                  items: job.items,
+                  paperSize: coSlot.paperSize || btPrefs.paperSize,
+                  autoCut: coSlot.autoCut !== false,
+                  outletName: state.settings.outletName,
+                }),
+                'Captain Order (CO)'
+              );
         setState((prev) => ({
           ...prev,
           tenantPrintJobs: prev.tenantPrintJobs.map((j) =>
@@ -8299,13 +8313,13 @@ export const POSProvider: React.FC<{
           total: 0,
           payments: [],
         };
-        const lblBytes = buildLabelStickerBytes(labelOrder, state.settings, {
+        const lblJobs = buildLabelStickerJobs(labelOrder, state.settings, {
           labelSize: labelSlot.labelSize || '40x30mm',
           labelProtocol: labelSlot.labelProtocol || 'tspl',
           paperSize: labelSlot.paperSize,
-          autoCut: Boolean(labelSlot.autoCut),
+          autoCut: labelSlot.autoCut !== false,
         });
-        const res = await dispatchBytesToSlot(labelSlot, lblBytes, 'Printer Label');
+        const res = await dispatchMultipleJobsToSlot(labelSlot, lblJobs, 'Printer Label');
         setState((prev) => ({
           ...prev,
           tenantPrintJobs: prev.tenantPrintJobs.map((j) =>

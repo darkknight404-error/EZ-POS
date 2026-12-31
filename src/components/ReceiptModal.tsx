@@ -22,6 +22,7 @@ import {
 import { createThermalReceiptPDFFile } from '../utils/pdfReceipt';
 import {
   dispatchBytesToSlot,
+  dispatchMultipleJobsToSlot,
   dispatchOrderToMainSlot,
   isBluetoothModule,
   resolvePrinterSlotConfig,
@@ -30,7 +31,7 @@ import {
   buildEscPosOrderReceipt,
   buildEscPosSpkTicket,
 } from '../utils/bluetoothPrinter';
-import { buildLabelStickerBytes } from '../utils/labelPrinter';
+import { buildLabelStickerJobs } from '../utils/labelPrinter';
 import {
   formatPrintSpecSummary,
   getOrderPaidTotal,
@@ -128,21 +129,23 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           bluetoothDeviceId: state.settings.billPrinterDeviceId,
         };
         const btPrefs = getBluetoothPrefs();
-        const bytes =
-          billSlot.printerType === 'label'
-            ? buildLabelStickerBytes(order, state.settings, {
-                labelSize: billSlot.labelSize || '40x30mm',
-                labelProtocol: billSlot.labelProtocol || 'tspl',
-                paperSize: billSlot.paperSize,
-                autoCut: billSlot.autoCut,
-              })
-            : buildEscPosOrderReceipt(order, state.settings, billSlot.paperSize, true, {
-                ...btPrefs,
-                paperSize: billSlot.paperSize,
-                autoCut: billSlot.autoCut !== false,
-                autoDisconnectAfterPrint: Boolean(billSlot.disconnectAfterPrint),
-              });
-        res = await dispatchBytesToSlot(billSlot, bytes, 'Bill / Tagihan');
+        if (billSlot.printerType === 'label') {
+          const jobs = buildLabelStickerJobs(order, state.settings, {
+            labelSize: billSlot.labelSize || '40x30mm',
+            labelProtocol: billSlot.labelProtocol || 'tspl',
+            paperSize: billSlot.paperSize,
+            autoCut: billSlot.autoCut !== false,
+          });
+          res = await dispatchMultipleJobsToSlot(billSlot, jobs, 'Bill / Tagihan');
+        } else {
+          const bytes = buildEscPosOrderReceipt(order, state.settings, billSlot.paperSize, true, {
+            ...btPrefs,
+            paperSize: billSlot.paperSize,
+            autoCut: billSlot.autoCut !== false,
+            autoDisconnectAfterPrint: Boolean(billSlot.disconnectAfterPrint),
+          });
+          res = await dispatchBytesToSlot(billSlot, bytes, 'Bill / Tagihan');
+        }
       } else {
         res = await dispatchOrderToMainSlot(order, state.settings, state.printerAreas, isPreBill);
       }

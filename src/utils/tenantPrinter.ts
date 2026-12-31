@@ -9,7 +9,7 @@ import {
   orderHasCashPayment,
   printRawViaBluetooth,
 } from './bluetoothPrinter';
-import { buildLabelStickerBytes } from './labelPrinter';
+import { buildLabelStickerJobs } from './labelPrinter';
 import { getNativePlatformLabel, isNativeApp, printTcpNative } from './nativePrint';
 import { printRawViaUsb } from './usbPrinter';
 
@@ -102,7 +102,20 @@ export function groupOrderItemsByPrinterArea(
 }
 
 function sanitizeAscii(txt: string): string {
-  return txt.replace(/[^\x20-\x7E\n]/g, '?');
+  return (txt || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, ' ')
+    .replace(/[\u00B7\u2022\u2219\u25CF\u25E6]/g, '-')
+    .replace(/[\u2013\u2014\u2015\u2212]/g, '-')
+    .replace(/[\u00D7]/g, 'x')
+    .replace(/[\u2192]/g, '->')
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u2026]/g, '...')
+    .replace(/[\u00B2]/g, '2')
+    .replace(/[\u00B3]/g, '3')
+    .replace(/[^\x20-\x7E\n]/g, '');
 }
 
 export function buildEscPosTenantTicket(params: {
@@ -393,31 +406,37 @@ export async function sendJobToTenantPrinter(
     payments: [],
   };
 
-  const bytes = isLabel
-    ? buildLabelStickerBytes(syntheticOrder, settings, {
+  const jobPayloads: Uint8Array[] = isLabel
+    ? buildLabelStickerJobs(syntheticOrder, settings, {
         labelSize: printer.labelSize || '40x30mm',
         labelProtocol: printer.labelProtocol || 'tspl',
         paperSize: printer.paperSize,
-        autoCut: printer.autoCut,
+        autoCut: printer.autoCut !== false,
         items: job.items,
       })
-    : buildEscPosTenantTicket({
-        tenantName: job.tenantName || printer.tenantName,
-        printerName: printer.name,
-        orderNumber: job.orderNumber,
-        createdAt: job.createdAt,
-        orderType: job.orderType,
-        tableName: job.tableName,
-        customerName: job.customerName,
-        cashierName: job.cashierName,
-        items: job.items,
-        paperSize: printer.paperSize,
-        autoCut: printer.autoCut,
-        feedLines: printer.feedLines,
-        outletName: settings.outletName,
-      });
+    : [
+        buildEscPosTenantTicket({
+          tenantName: job.tenantName || printer.tenantName,
+          printerName: printer.name,
+          orderNumber: job.orderNumber,
+          createdAt: job.createdAt,
+          orderType: job.orderType,
+          tableName: job.tableName,
+          customerName: job.customerName,
+          cashierName: job.cashierName,
+          items: job.items,
+          paperSize: printer.paperSize,
+          autoCut: printer.autoCut,
+          feedLines: printer.feedLines,
+          outletName: settings.outletName,
+        }),
+      ];
 
   const copies = Math.max(1, Math.min(10, Math.round(printer.copyCount || 1)));
+  const flatPayloads: Uint8Array[] = [];
+  for (let c = 0; c < copies; c++) {
+    for (const p of jobPayloads) flatPayloads.push(p);
+  }
   const isBt = printer.connectionType === 'Bluetooth' || printer.printerModule === 'bluetooth_general' || printer.printerModule === 'bluetooth_general_l';
   const isUsb = printer.connectionType === 'USB' || printer.printerModule === 'usb';
 
@@ -426,35 +445,44 @@ export async function sendJobToTenantPrinter(
       printer.tenantName && printer.tenantName.toUpperCase() !== printer.name.toUpperCase()
         ? `${printer.name} (${printer.tenantName})`
         : printer.name;
-    const res = await printRawViaBluetooth(bytes, printer.bluetoothDeviceId, {
-      disconnectAfterPrint: printer.disconnectAfterPrint,
-      largeMode: printer.printerModule === 'bluetooth_general_l',
-      copyCount: copies,
-    });
-    if (!res.ok) {
-      return {
-        status: 'failed',
-        noPrinterConnected: res.noPrinterConnected,
-        statusMessage: formatBluetoothPrinterError(
-          areaLabel,
-          res.message,
-          printer.bluetoothDeviceId,
-          printer.bluetoothDeviceName || res.deviceName
-        ),
-      };
+    let lastMsg = '';
+    for (let i = 0; i < flatPayloads.length; i++) {
+      const isLast = i === flatPayloads.length - 1;
+      const res = await printRawViaBluetooth(flatPayloads[i], printer.bluetoothDeviceId, {
+        disconnectAfterPrint: isLast ? printer.disconnectAfterPrint : false,
+        largeMode: printer.printerModule === 'bluetooth_general_l',
+        copyCount: 1,
+      });
+      if (!res.ok) {
+        return {
+          status: 'failed',
+          noPrinterConnected: res.noPrinterConnected,
+          statusMessage: formatBluetoothPrinterError(
+            areaLabel,
+            res.message,
+            printer.bluetoothDeviceId,
+            printer.bluetoothDeviceName || res.deviceName
+          ),
+        };
+      }
+      lastMsg = res.message;
+      if (!isLast) await new Promise((r) => setTimeout(r, 80));
     }
     return {
       status: 'sent',
-      statusMessage: res.message,
+      statusMessage: isLabel && flatPayloads.length > 1
+        ? `Berhasil mencetak ${flatPayloads.length} label ke ${areaLabel}.`
+        : lastMsg,
     };
   }
 
   if (isUsb) {
-    for (let c = 0; c < copies; c++) {
+    for (let i = 0; i < flatPayloads.length; i++) {
+      const isLast = i === flatPayloads.length - 1;
       const usbRes = await printRawViaUsb(
-        bytes,
+        flatPayloads[i],
         printer.usbDeviceId,
-        c === copies - 1 ? Boolean(printer.disconnectAfterPrint) : false
+        isLast ? Boolean(printer.disconnectAfterPrint) : false
       );
       if (!usbRes.ok) {
         return {
@@ -463,17 +491,30 @@ export async function sendJobToTenantPrinter(
           statusMessage: usbRes.message,
         };
       }
+      if (!isLast) await new Promise((r) => setTimeout(r, 80));
     }
-    return { status: 'sent', statusMessage: `Berhasil mengirim ${copies} copy ke USB Printer ${printer.usbDeviceName || printer.name}.` };
+    return {
+      status: 'sent',
+      statusMessage: isLabel
+        ? `Berhasil mencetak ${flatPayloads.length} label ke USB Printer ${printer.usbDeviceName || printer.name}.`
+        : `Berhasil mengirim ${copies} copy ke USB Printer ${printer.usbDeviceName || printer.name}.`,
+    };
   }
 
   let lastRes: { status: 'sent' | 'queued' | 'failed'; statusMessage: string; noPrinterConnected?: boolean } = {
     status: 'failed',
     statusMessage: 'Gagal mengirim tiket jaringan.',
   };
-  for (let c = 0; c < copies; c++) {
-    lastRes = await sendBytesViaNetwork(printer, bytes);
+  for (let i = 0; i < flatPayloads.length; i++) {
+    lastRes = await sendBytesViaNetwork(printer, flatPayloads[i]);
     if (lastRes.status === 'failed') break;
+    if (i < flatPayloads.length - 1) await new Promise((r) => setTimeout(r, 90));
+  }
+  if (lastRes.status !== 'failed' && isLabel && flatPayloads.length > 1) {
+    return {
+      ...lastRes,
+      statusMessage: `Berhasil mencetak ${flatPayloads.length} label ke ${printer.name}.`,
+    };
   }
   return lastRes;
 }

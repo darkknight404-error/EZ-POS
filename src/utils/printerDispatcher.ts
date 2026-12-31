@@ -15,7 +15,10 @@ import {
   orderHasCashPayment,
   printRawViaBluetooth,
 } from './bluetoothPrinter';
-import { buildLabelStickerBytes, buildTestLabelBytes } from './labelPrinter';
+import {
+  buildLabelStickerJobs,
+  buildTestLabelJobs,
+} from './labelPrinter';
 import { sendBytesViaNetwork } from './tenantPrinter';
 import { printRawViaUsb } from './usbPrinter';
 
@@ -154,7 +157,7 @@ export function resolvePrinterSlotConfig(
     disconnectAfterPrint: Boolean(base?.disconnectAfterPrint),
     copyCount: Math.max(1, Math.round(base?.copyCount || 1)),
     feedLines: base?.feedLines,
-    autoCut: Boolean(base?.autoCut),
+    autoCut: base?.autoCut !== false,
     autoPrintOnOrder: Boolean(base?.autoPrintOnOrder),
   };
 }
@@ -340,6 +343,50 @@ export async function kickCashDrawerOnSlot(
   };
 }
 
+export async function dispatchMultipleJobsToSlot(
+  slot: PrinterSlotConfig,
+  jobs: Uint8Array[],
+  roleLabel: string
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
+  if (jobs.length === 0) {
+    return { ok: true, message: `Tidak ada data untuk dicetak (${roleLabel}).` };
+  }
+  const copies = Math.max(1, Math.min(10, Math.round(slot.copyCount || 1)));
+  const flatJobs: Uint8Array[] = [];
+  for (let c = 0; c < copies; c++) {
+    for (const job of jobs) flatJobs.push(job);
+  }
+  if (flatJobs.length === 1) {
+    return dispatchBytesToSlot(slot, flatJobs[0], roleLabel, { overrideCopies: 1 });
+  }
+
+  const keepConnectedSlot: PrinterSlotConfig = {
+    ...slot,
+    disconnectAfterPrint: false,
+  };
+  let lastRes: { ok: boolean; message: string; noPrinterConnected?: boolean } = {
+    ok: true,
+    message: '',
+  };
+  for (let i = 0; i < flatJobs.length; i++) {
+    const isLast = i === flatJobs.length - 1;
+    lastRes = await dispatchBytesToSlot(
+      isLast ? slot : keepConnectedSlot,
+      flatJobs[i],
+      roleLabel,
+      { overrideCopies: 1 }
+    );
+    if (!lastRes.ok) return lastRes;
+    if (!isLast) {
+      await new Promise((r) => setTimeout(r, isNetworkModule(slot.printerModule) ? 90 : 80));
+    }
+  }
+  return {
+    ok: true,
+    message: `Berhasil mencetak ${flatJobs.length} label satuan (${roleLabel}).`,
+  };
+}
+
 export async function dispatchOrderToMainSlot(
   order: Order,
   settings: POSSettings,
@@ -347,21 +394,22 @@ export async function dispatchOrderToMainSlot(
   isPreBill = false
 ): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
   const slot = resolvePrinterSlotConfig(settings, 'main', printerAreas);
+  if (slot.printerType === 'label') {
+    const jobs = buildLabelStickerJobs(order, settings, {
+      labelSize: slot.labelSize || '40x30mm',
+      labelProtocol: slot.labelProtocol || 'tspl',
+      paperSize: slot.paperSize,
+      autoCut: slot.autoCut !== false,
+    });
+    return dispatchMultipleJobsToSlot(slot, jobs, isPreBill ? 'Bill / Tagihan' : 'Printer Main');
+  }
   const btPrefs = getBluetoothPrefs();
-  const bytes =
-    slot.printerType === 'label'
-      ? buildLabelStickerBytes(order, settings, {
-          labelSize: slot.labelSize || '40x30mm',
-          labelProtocol: slot.labelProtocol || 'tspl',
-          paperSize: slot.paperSize,
-          autoCut: slot.autoCut,
-        })
-      : buildEscPosOrderReceipt(order, settings, slot.paperSize, isPreBill, {
-          ...btPrefs,
-          paperSize: slot.paperSize,
-          autoCut: slot.autoCut !== false,
-          autoDisconnectAfterPrint: Boolean(slot.disconnectAfterPrint),
-        });
+  const bytes = buildEscPosOrderReceipt(order, settings, slot.paperSize, isPreBill, {
+    ...btPrefs,
+    paperSize: slot.paperSize,
+    autoCut: slot.autoCut !== false,
+    autoDisconnectAfterPrint: Boolean(slot.disconnectAfterPrint),
+  });
   return dispatchBytesToSlot(
     slot,
     bytes,
@@ -369,7 +417,6 @@ export async function dispatchOrderToMainSlot(
     {
       kickDrawer:
         !isPreBill &&
-        slot.printerType !== 'label' &&
         Boolean(slot.openCashDrawer) &&
         orderHasCashPayment(order),
       drawerPin: slot.cashDrawerPin === 5 ? 5 : 2,
@@ -382,13 +429,13 @@ export async function dispatchOrderToLabelSlot(
   settings: POSSettings
 ): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
   const slot = resolvePrinterSlotConfig(settings, 'label');
-  const bytes = buildLabelStickerBytes(order, settings, {
+  const jobs = buildLabelStickerJobs(order, settings, {
     labelSize: slot.labelSize || '40x30mm',
     labelProtocol: slot.labelProtocol || 'tspl',
     paperSize: slot.paperSize,
-    autoCut: Boolean(slot.autoCut),
+    autoCut: slot.autoCut !== false,
   });
-  return dispatchBytesToSlot(slot, bytes, 'Printer Label');
+  return dispatchMultipleJobsToSlot(slot, jobs, 'Printer Label');
 }
 
 export async function testSlotPrinter(
@@ -397,24 +444,23 @@ export async function testSlotPrinter(
   roleLabel: string
 ): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
   const btPrefs = getBluetoothPrefs();
-  let bytes: Uint8Array;
   if (slot.printerType === 'label') {
-    bytes = buildTestLabelBytes(settings, {
+    const jobs = buildTestLabelJobs(settings, {
       labelSize: slot.labelSize || '40x30mm',
       labelProtocol: slot.labelProtocol || 'tspl',
       paperSize: slot.paperSize,
-      autoCut: Boolean(slot.autoCut),
-    });
-  } else {
-    bytes = buildEscPosTestPrint(settings, roleLabel, slot.paperSize, {
-      ...btPrefs,
-      paperSize: slot.paperSize,
       autoCut: slot.autoCut !== false,
     });
+    return dispatchBytesToSlot(slot, jobs[0], roleLabel, { overrideCopies: 1 });
   }
+  const bytes = buildEscPosTestPrint(settings, roleLabel, slot.paperSize, {
+    ...btPrefs,
+    paperSize: slot.paperSize,
+    autoCut: slot.autoCut !== false,
+  });
   return dispatchBytesToSlot(slot, bytes, roleLabel, {
     overrideCopies: 1,
-    kickDrawer: slot.printerType !== 'label' && Boolean(slot.openCashDrawer),
+    kickDrawer: Boolean(slot.openCashDrawer),
     drawerPin: slot.cashDrawerPin === 5 ? 5 : 2,
   });
 }
