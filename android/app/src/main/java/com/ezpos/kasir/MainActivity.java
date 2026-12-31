@@ -289,6 +289,15 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public String getVersionName() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
         public void printTcp(final String callbackId, final String rawIp, final int rawPort, final String dataBase64) {
             runOnUiThread(() -> {
                 String currentUrl = webView != null ? webView.getUrl() : "";

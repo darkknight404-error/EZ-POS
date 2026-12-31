@@ -31,6 +31,7 @@ import { SettingsView } from './components/SettingsView';
 import { ShiftView } from './components/ShiftView';
 import { Sidebar, SidebarShowButton } from './components/Sidebar';
 import { SpkProduksiView } from './components/SpkProduksiView';
+import { UpdateBanner } from './components/UpdateBanner';
 import { PercetakanLogoMark } from './components/PercetakanLogoMark';
 import { POSProvider, usePOS } from './context/POSContext';
 import { PWAInstallButton, WifiStatusBadge } from './hooks/usePWAInstall';
@@ -1055,6 +1056,7 @@ export default function App() {
       <FirebaseErrorBoundary>
         <POSProvider standaloneBackOffice>
           <BackOfficePortal />
+          <UpdateBanner />
           <AppSplash />
         </POSProvider>
       </FirebaseErrorBoundary>
@@ -1065,6 +1067,7 @@ export default function App() {
     <FirebaseErrorBoundary>
       <POSProvider>
         <POSShell />
+        <UpdateBanner />
         <AppSplash />
       </POSProvider>
     </FirebaseErrorBoundary>

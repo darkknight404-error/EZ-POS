@@ -79,6 +79,7 @@ import {
   getKdsStations,
 } from '../utils/kdsSync';
 import { APP_VERSION } from '../utils/version';
+import { triggerManualUpdateCheck } from '../utils/appUpdater';
 import { PrinterSettingsPanel } from './PrinterSettingsPanel';
 import { QRCodeSVG } from './QRCodeSVG';
 
@@ -3756,9 +3757,18 @@ export const SettingsView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-blue-200/50 flex items-center justify-between text-xs text-slate-500">
+              <div className="pt-3 border-t border-blue-200/50 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span className="font-semibold">Versi Aplikasi</span>
-                <span className="font-bold text-slate-700 font-mono-num">Version {APP_VERSION}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-slate-700 font-mono-num">Version {APP_VERSION}</span>
+                  <button
+                    type="button"
+                    onClick={triggerManualUpdateCheck}
+                    className="rounded-lg border border-blue-200/80 bg-white hover:bg-blue-50 hover:border-[#1d5bd6] px-2.5 py-1 text-[11px] font-bold text-[#1d5bd6] transition-colors"
+                  >
+                    Cek Update
+                  </button>
+                </div>
               </div>
             </div>
           </div>

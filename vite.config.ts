@@ -86,6 +86,32 @@ export default defineConfig(() => {
           }
         },
       },
+      {
+        name: 'emit-version-json',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(__dirname, 'dist');
+          if (!fs.existsSync(distDir)) {
+            return;
+          }
+          let version = '0.0.0';
+          try {
+            const raw = fs.readFileSync(path.resolve(__dirname, 'src/utils/version.ts'), 'utf8');
+            const m = raw.match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/);
+            if (m) version = m[1];
+          } catch {
+            // Keep fallback
+          }
+          fs.writeFileSync(
+            path.resolve(distDir, 'version.json'),
+            JSON.stringify({version, builtAt: new Date().toISOString()}, null, 2),
+            'utf8'
+          );
+        },
+      },
     ],
     resolve: {
       alias: {

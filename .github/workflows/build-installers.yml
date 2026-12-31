@@ -3,8 +3,16 @@ name: Build Installers (MSI & APK)
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+    paths-ignore:
+      - '**.md'
+
+concurrency:
+  group: build-installers-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -89,7 +97,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else
-            VERSION=$(node -p "require('./desktop/package.json').version")
+            VERSION=$(node -e "const fs=require('fs');const m=fs.readFileSync('src/utils/version.ts','utf8').match(/APP_VERSION\s*=\s*'([^']+)'/);console.log(m?m[1]:require('./desktop/package.json').version);")
             echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
           fi
 

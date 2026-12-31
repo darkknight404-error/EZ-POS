@@ -27,6 +27,7 @@ interface ElectronNativeBridge {
 
 interface AndroidNativeBridge {
   getPlatform?: () => string;
+  getVersionName?: () => string;
   printTcp: (callbackId: string, ip: string, port: number, dataBase64: string) => void;
   scanLan: (callbackId: string, port: number) => void;
 }
@@ -115,6 +116,22 @@ export function getNativePlatformLabel(): string | null {
   const p = getNativePlatform();
   if (p === 'windows') return 'Windows Desktop';
   if (p === 'android') return 'Android App';
+  return null;
+}
+
+export function getNativeAppVersion(): string | null {
+  if (typeof window === 'undefined') return null;
+  if (window.ezposNative?.version && typeof window.ezposNative.version === 'string') {
+    return window.ezposNative.version.trim() || null;
+  }
+  if (window.EzPosAndroidBridge && typeof window.EzPosAndroidBridge.getVersionName === 'function') {
+    try {
+      const v = window.EzPosAndroidBridge.getVersionName();
+      return typeof v === 'string' && v.trim() ? v.trim() : null;
+    } catch {
+      return null;
+    }
+  }
   return null;
 }
 

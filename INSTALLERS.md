@@ -4,13 +4,13 @@ Aplikasi desktop Windows (`.msi`) dan Android (`.apk`) tetap terhubung ke server
 
 ## Cara Build Otomatis di GitHub
 
-1. Push/sync project ini ke repository GitHub Anda.
-2. Buka tab **Actions** → pilih workflow **Build Installers (MSI & APK)** → klik **Run workflow**.
-3. Setelah selesai (±3–5 menit), buka halaman **Releases** di sisi kanan halaman utama repo GitHub Anda dan langsung download:
-   - `EZ-POS-Setup-2.15.0.msi` (Windows)
+1. Push/sync project ini ke branch `main` di repository GitHub Anda.
+2. GitHub Actions otomatis menjalankan **Build Installers (MSI & APK)** (±3–5 menit) — tidak perlu klik manual lagi.
+3. Setelah selesai, buka halaman **Releases** di sisi kanan halaman utama repo GitHub Anda dan langsung download versi terbaru:
+   - `EZ-POS-Setup-2.15.2.msi` (Windows)
    - `EZ-POS-Android.apk` (Android)
 
-> Setiap kali Anda menjalankan **Run workflow** (atau push tag versi `v*`), kedua file `.msi` dan `.apk` otomatis diperbarui di halaman **Releases**.
+> Setiap kali Anda push update ke `main` (atau klik **Actions → Run workflow**), versi terbaru otomatis di-build ulang dan dipublikasikan ke halaman **Releases**.
 
 ## Cara Pakai Printer LAN / WiFi
 
