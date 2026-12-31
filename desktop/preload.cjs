@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('ezposNative', {
   platform: 'windows',
-  version: '2.16.8',
+  version: '2.16.9',
   printTcp: (ip, port, dataBase64) =>
     ipcRenderer.invoke('ezpos:printTcp', { ip, port, dataBase64 }),
   scanLan: (port = 9100) =>

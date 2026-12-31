@@ -30,6 +30,13 @@ function padPair(left: string, right: string, cols: number): string {
   return `${l.slice(0, Math.max(1, cols - r.length - 1))} ${r}`;
 }
 
+function centerLine(text: string, cols: number): string {
+  const clean = sanitizePrintText(text).trim();
+  if (clean.length >= cols) return clean;
+  const leftPad = Math.floor((cols - clean.length) / 2);
+  return ' '.repeat(leftPad) + clean;
+}
+
 function parseLabelDimensions(size?: LabelPaperSize): { w: number; h: number } {
   switch (size) {
     case '30x20mm':
@@ -199,18 +206,17 @@ function buildSingleEscPosLabel(
   }
 
   sep();
-  push(0x1b, 0x61, 0x01, 0x1b, 0x45, 0x01); // Center align, bold
+  push(0x1b, 0x61, 0x00, 0x1b, 0x45, 0x01); // Left align + space-pad center (bold) matches divider width on all printers
   for (const ln of wrapLines(itemTitle, cols)) {
-    line(ln);
+    line(centerLine(ln, cols));
   }
   push(0x1b, 0x45, 0x00); // Normal weight
   if (mods) {
-    for (const ln of wrapLines(mods, cols)) line(ln);
+    for (const ln of wrapLines(mods, cols)) line(centerLine(ln, cols));
   }
   if (item.note) {
-    for (const ln of wrapLines(`* ${item.note}`, cols)) line(ln);
+    for (const ln of wrapLines(`* ${item.note}`, cols)) line(centerLine(ln, cols));
   }
-  push(0x1b, 0x61, 0x00); // Left align
   sep();
 
   // Feed slightly and cut EVERY individual label cleanly
