@@ -582,6 +582,8 @@ export interface PrinterSlotConfig {
   autoCut?: boolean;
   autoPrintOnPayment?: boolean;
   autoPrintOnOrder?: boolean;
+  openCashDrawer?: boolean;
+  cashDrawerPin?: 2 | 5;
 }
 
 export interface PrinterArea {
@@ -606,6 +608,8 @@ export interface PrinterArea {
   autoCut: boolean;
   autoPrintOnOrder: boolean;
   disconnectAfterPrint?: boolean;
+  openCashDrawer?: boolean;
+  cashDrawerPin?: 2 | 5;
   feedLines?: number;
   copyCount?: number;
   active: boolean;

@@ -1,8 +1,12 @@
 import { CartItem, Order, POSSettings, PrinterArea, Product, TenantPrintJob } from '../types/pos';
 import { formatDateTime } from './format';
 import {
+  appendCashDrawerPulse,
+  buildCashDrawerPulse,
   buildEscPosOrderReceipt,
+  buildEscPosTestPrint,
   formatBluetoothPrinterError,
+  orderHasCashPayment,
   printRawViaBluetooth,
 } from './bluetoothPrinter';
 import { buildLabelStickerBytes } from './labelPrinter';
@@ -474,20 +478,23 @@ export async function sendJobToTenantPrinter(
   return lastRes;
 }
 
-export async function dispatchFullReceiptToPrinterArea(
+async function sendRawBytesToPrinterArea(
   area: PrinterArea,
-  order: Order,
-  settings: POSSettings,
-  isPreBill = false
+  bytes: Uint8Array,
+  options?: { kickDrawer?: boolean; overrideCopies?: number }
 ): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
-  const bytes = buildEscPosOrderReceipt(order, settings, area.paperSize, isPreBill, {
-    paperSize: area.paperSize,
-    qrMode: 'raster',
-    autoCut: area.autoCut,
-  });
+  const copies = Math.max(
+    1,
+    Math.min(10, Math.round(options?.overrideCopies ?? area.copyCount ?? 1))
+  );
+  const shouldKick = Boolean(options?.kickDrawer) && area.printerType !== 'label';
+  const drawerPin: 2 | 5 = area.cashDrawerPin === 5 ? 5 : 2;
+  const firstPayload = shouldKick ? appendCashDrawerPulse(bytes, drawerPin) : bytes;
 
-  const copies = Math.max(1, Math.min(10, Math.round(area.copyCount || 1)));
-  const isBt = area.connectionType === 'Bluetooth' || area.printerModule === 'bluetooth_general' || area.printerModule === 'bluetooth_general_l';
+  const isBt =
+    area.connectionType === 'Bluetooth' ||
+    area.printerModule === 'bluetooth_general' ||
+    area.printerModule === 'bluetooth_general_l';
   const isUsb = area.connectionType === 'USB' || area.printerModule === 'usb';
 
   if (isBt) {
@@ -495,7 +502,45 @@ export async function dispatchFullReceiptToPrinterArea(
       area.tenantName && area.tenantName.toUpperCase() !== area.name.toUpperCase()
         ? `${area.name} (${area.tenantName})`
         : area.name;
-    const res = await printRawViaBluetooth(bytes, area.bluetoothDeviceId, {
+    if (shouldKick && copies > 1) {
+      const firstRes = await printRawViaBluetooth(firstPayload, area.bluetoothDeviceId, {
+        disconnectAfterPrint: false,
+        largeMode: area.printerModule === 'bluetooth_general_l',
+        copyCount: 1,
+      });
+      if (!firstRes.ok) {
+        return {
+          ok: false,
+          noPrinterConnected: firstRes.noPrinterConnected,
+          message: formatBluetoothPrinterError(
+            areaLabel,
+            firstRes.message,
+            area.bluetoothDeviceId,
+            area.bluetoothDeviceName || firstRes.deviceName
+          ),
+        };
+      }
+      const restRes = await printRawViaBluetooth(bytes, area.bluetoothDeviceId, {
+        disconnectAfterPrint: area.disconnectAfterPrint,
+        largeMode: area.printerModule === 'bluetooth_general_l',
+        copyCount: copies - 1,
+      });
+      if (!restRes.ok) {
+        return {
+          ok: false,
+          noPrinterConnected: restRes.noPrinterConnected,
+          message: formatBluetoothPrinterError(
+            areaLabel,
+            restRes.message,
+            area.bluetoothDeviceId,
+            area.bluetoothDeviceName || restRes.deviceName
+          ),
+        };
+      }
+      return { ok: true, message: `Berhasil mencetak ${copies} copy (${areaLabel}).` };
+    }
+
+    const res = await printRawViaBluetooth(firstPayload, area.bluetoothDeviceId, {
       disconnectAfterPrint: area.disconnectAfterPrint,
       largeMode: area.printerModule === 'bluetooth_general_l',
       copyCount: copies,
@@ -518,7 +563,7 @@ export async function dispatchFullReceiptToPrinterArea(
   if (isUsb) {
     for (let c = 0; c < copies; c++) {
       const usbRes = await printRawViaUsb(
-        bytes,
+        c === 0 ? firstPayload : bytes,
         area.usbDeviceId,
         c === copies - 1 ? Boolean(area.disconnectAfterPrint) : false
       );
@@ -538,7 +583,7 @@ export async function dispatchFullReceiptToPrinterArea(
     statusMessage: 'Gagal mengirim ke printer jaringan.',
   };
   for (let c = 0; c < copies; c++) {
-    res = await sendBytesViaNetwork(area, bytes);
+    res = await sendBytesViaNetwork(area, c === 0 ? firstPayload : bytes);
     if (res.status === 'failed') break;
   }
   return {
@@ -548,17 +593,70 @@ export async function dispatchFullReceiptToPrinterArea(
   };
 }
 
+export async function kickCashDrawerOnArea(
+  area: PrinterArea
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
+  const pulse = buildCashDrawerPulse(area.cashDrawerPin === 5 ? 5 : 2);
+  const bytes = new Uint8Array(2 + pulse.length);
+  bytes[0] = 0x1b;
+  bytes[1] = 0x40;
+  bytes.set(pulse, 2);
+  const res = await sendRawBytesToPrinterArea(area, bytes, { overrideCopies: 1 });
+  return {
+    ...res,
+    message: res.ok ? `Sinyal buka laci kasir dikirim ke ${area.name}.` : res.message,
+  };
+}
+
+export async function dispatchFullReceiptToPrinterArea(
+  area: PrinterArea,
+  order: Order,
+  settings: POSSettings,
+  isPreBill = false
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
+  const bytes = buildEscPosOrderReceipt(order, settings, area.paperSize, isPreBill, {
+    paperSize: area.paperSize,
+    qrMode: 'raster',
+    autoCut: area.autoCut,
+  });
+
+  return sendRawBytesToPrinterArea(area, bytes, {
+    kickDrawer:
+      !isPreBill &&
+      area.printerType !== 'label' &&
+      Boolean(area.openCashDrawer) &&
+      orderHasCashPayment(order),
+  });
+}
+
 export async function testTenantPrinter(
   area: PrinterArea,
   settings: POSSettings
 ): Promise<{ status: 'sent' | 'queued' | 'failed'; statusMessage: string; noPrinterConnected?: boolean }> {
+  if (area.printerType !== 'label') {
+    const bytes = buildEscPosTestPrint(settings, area.name || area.tenantName || 'Printer Area', area.paperSize, {
+      paperSize: area.paperSize,
+      qrMode: 'raster',
+      autoCut: area.autoCut !== false,
+    });
+    const res = await sendRawBytesToPrinterArea(area, bytes, {
+      overrideCopies: 1,
+      kickDrawer: Boolean(area.openCashDrawer),
+    });
+    return {
+      status: res.ok ? 'sent' : 'failed',
+      statusMessage: res.message,
+      noPrinterConnected: res.noPrinterConnected,
+    };
+  }
+
   const testJob: Omit<TenantPrintJob, 'status' | 'statusMessage'> = {
     id: `test_${Date.now()}`,
     createdAt: new Date().toISOString(),
-    orderNumber: 'TEST-TENANT',
+    orderNumber: 'TES-BERHASIL',
     orderType: 'Dine In',
     tableName: 'Meja 01',
-    customerName: 'Test Print',
+    customerName: 'TES BERHASIL',
     cashierName: 'Admin',
     printerAreaId: area.id,
     printerName: area.name,
@@ -574,11 +672,11 @@ export async function testTenantPrinter(
         lineId: 'test_line',
         productId: 'test_prod',
         sku: '000001',
-        name: `Test Tiket ${area.tenantName}`,
+        name: 'TES BERHASIL',
         unitPrice: 0,
         cost: 0,
         qty: 1,
-        note: 'Koneksi printer area OK',
+        note: `Printer ${area.name} normal`,
       },
     ],
   };

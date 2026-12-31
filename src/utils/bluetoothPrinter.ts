@@ -15,6 +15,8 @@ export interface BluetoothPrinterPrefs {
   qrMode: 'raster' | 'native';
   autoCut: boolean;
   autoDisconnectAfterPrint?: boolean;
+  openCashDrawer?: boolean;
+  cashDrawerPin?: 2 | 5;
   lastDeviceName?: string;
 }
 
@@ -96,6 +98,8 @@ export function getBluetoothPrefs(): BluetoothPrinterPrefs {
     qrMode: 'raster',
     autoCut: true,
     autoDisconnectAfterPrint: false,
+    openCashDrawer: false,
+    cashDrawerPin: 2,
   };
   try {
     const raw = localStorage.getItem(BT_PREFS_KEY);
@@ -106,6 +110,8 @@ export function getBluetoothPrefs(): BluetoothPrinterPrefs {
       qrMode: parsed.qrMode === 'native' ? 'native' : 'raster',
       autoCut: parsed.autoCut !== false,
       autoDisconnectAfterPrint: Boolean(parsed.autoDisconnectAfterPrint),
+      openCashDrawer: Boolean(parsed.openCashDrawer),
+      cashDrawerPin: parsed.cashDrawerPin === 5 ? 5 : 2,
       lastDeviceName: parsed.lastDeviceName,
     };
   } catch {
@@ -714,6 +720,74 @@ export function buildEscPosSpkTicket(
   return out;
 }
 
+export function buildCashDrawerPulse(pin: 2 | 5 = 2): Uint8Array {
+  // Standard ESC/POS drawer kick: ESC p m t1 t2 (m=0 pin2, m=1 pin5, 50ms ON, 500ms OFF)
+  return new Uint8Array([0x1b, 0x70, pin === 5 ? 0x01 : 0x00, 0x19, 0xfa]);
+}
+
+export function appendCashDrawerPulse(bytes: Uint8Array, pin: 2 | 5 = 2): Uint8Array {
+  const pulse = buildCashDrawerPulse(pin);
+  const out = new Uint8Array(bytes.length + pulse.length);
+  out.set(bytes, 0);
+  out.set(pulse, bytes.length);
+  return out;
+}
+
+export function buildEscPosTestPrint(
+  settings: POSSettings,
+  roleLabel = 'Printer Utama',
+  paperSize: '58mm' | '80mm' = '58mm',
+  prefsOverride?: BluetoothPrinterPrefs
+): Uint8Array {
+  const prefs = prefsOverride || getBluetoothPrefs();
+  const cols = paperSize === '80mm' ? 48 : 32;
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const push = (...bytes: number[]) => chunks.push(new Uint8Array(bytes));
+  const text = (str: string) => chunks.push(enc.encode(`${sanitizeAscii(str)}\n`));
+  const sep = () => text('-'.repeat(cols));
+
+  push(0x1b, 0x40); // Initialize printer
+  push(0x1b, 0x61, 0x01); // Center align
+  text(settings.outletName || 'EZ POS');
+  sep();
+
+  // Double-height + double-width bold banner: TES BERHASIL
+  push(0x1d, 0x21, 0x11, 0x1b, 0x45, 0x01);
+  text('TES BERHASIL');
+  push(0x1d, 0x21, 0x00, 0x1b, 0x45, 0x00);
+
+  sep();
+  push(0x1b, 0x61, 0x00); // Left align
+  text(padLine('Printer', roleLabel, cols));
+  text(padLine('Kertas', paperSize, cols));
+  text(padLine('Waktu', formatDateTime(new Date().toISOString()), cols));
+  sep();
+
+  push(0x1b, 0x61, 0x01);
+  text('Koneksi printer normal');
+  text('\n\n');
+  if (prefs.autoCut) {
+    push(0x1d, 0x56, 0x41, 0x03);
+  }
+
+  const totalLen = chunks.reduce((s, c) => s + c.length, 0);
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+export function orderHasCashPayment(order: Order): boolean {
+  if (order.payments && order.payments.length > 0) {
+    return order.payments.some((p) => p.method === 'Tunai' && (p.amount || 0) > 0);
+  }
+  return order.paymentMethod === 'Tunai';
+}
+
 export async function printReceiptViaBluetooth(
   order: Order,
   settings: POSSettings,
@@ -721,7 +795,11 @@ export async function printReceiptViaBluetooth(
   isPreBill = false,
   deviceId?: string
 ): Promise<{ ok: boolean; message: string; deviceName?: string }> {
-  const bytes = buildEscPosOrderReceipt(order, settings, paperSize, isPreBill);
+  const prefs = getBluetoothPrefs();
+  let bytes = buildEscPosOrderReceipt(order, settings, paperSize, isPreBill);
+  if (!isPreBill && prefs.openCashDrawer && orderHasCashPayment(order)) {
+    bytes = appendCashDrawerPulse(bytes, prefs.cashDrawerPin === 5 ? 5 : 2);
+  }
   return printRawViaBluetooth(bytes, deviceId);
 }
 
@@ -1342,41 +1420,15 @@ export function useBluetoothPrinter() {
 
   const printTest = useCallback(
     async (settings: POSSettings, paperSize: '58mm' | '80mm' = '58mm') => {
-      const dummyOrder: Order = {
-        id: 'ord_test',
-        orderNumber: 'TEST-PRINT',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        paidAt: new Date().toISOString(),
-        status: 'paid',
-        orderType: 'Dine In',
-        tableName: 'Meja 01',
-        customerName: 'Test Print',
-        guestCount: 1,
-        cashierId: 'usr_owner',
-        cashierName: 'Kasir Demo',
-        items: [
-          {
-            lineId: 'ln_test',
-            productId: 'prd_test',
-            sku: '000001',
-            name: 'Tes Koneksi Thermal Printer',
-            unitPrice: 15000,
-            cost: 5000,
-            qty: 1,
-          },
-        ],
-        subtotal: 15000,
-        discountAmount: 0,
-        taxAmount: 0,
-        serviceAmount: 0,
-        total: 15000,
-        paymentMethod: 'Tunai',
-        payments: [{ method: 'Tunai', amount: 15000 }],
-        cashReceived: 20000,
-        changeAmount: 5000,
-      };
-      return printReceiptViaBluetooth(dummyOrder, settings, paperSize, false);
+      const currentPrefs = getBluetoothPrefs();
+      let bytes = buildEscPosTestPrint(settings, 'Printer Utama', paperSize, {
+        ...currentPrefs,
+        paperSize,
+      });
+      if (currentPrefs.openCashDrawer) {
+        bytes = appendCashDrawerPulse(bytes, currentPrefs.cashDrawerPin === 5 ? 5 : 2);
+      }
+      return printRawViaBluetooth(bytes);
     },
     []
   );

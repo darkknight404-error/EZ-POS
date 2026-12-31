@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Code2,
   Copy,
+  Inbox,
   Loader2,
   Minus,
   Plus,
@@ -49,11 +50,13 @@ import {
   isBluetoothModule,
   isNetworkModule,
   isUsbModule,
+  kickCashDrawerOnSlot,
   PRINTER_MODULE_LABELS,
   resolvePrinterSlotConfig,
   testSlotPrinter,
 } from '../utils/printerDispatcher';
 import {
+  kickCashDrawerOnArea,
   NODE_LAN_BRIDGE_SCRIPT,
   resolveProductPrinterAreas,
   testTenantPrinter,
@@ -115,6 +118,8 @@ function createEmptyArea(): PrinterArea {
     autoCut: true,
     autoPrintOnOrder: true,
     disconnectAfterPrint: false,
+    openCashDrawer: false,
+    cashDrawerPin: 2,
     copyCount: 1,
     feedLines: 0,
     active: true,
@@ -238,6 +243,8 @@ export const PrinterSettingsPanel: React.FC = () => {
         paperSize: next.paperSize,
         autoCut: next.autoCut !== false,
         autoDisconnectAfterPrint: Boolean(next.disconnectAfterPrint),
+        openCashDrawer: Boolean(next.openCashDrawer),
+        cashDrawerPin: next.cashDrawerPin === 5 ? 5 : 2,
       });
       updateSettings({
         mainPrinterConfig: next,
@@ -312,6 +319,32 @@ export const PrinterSettingsPanel: React.FC = () => {
     }
   };
 
+  const handleKickDrawerSlot = async (slotKey: 'main' | 'co' | 'label', slot: PrinterSlotConfig, label: string) => {
+    setTestingKey(`drawer_${slotKey}`);
+    try {
+      const res = await kickCashDrawerOnSlot(slot, label);
+      notify(res.message, res.ok ? 'success' : res.noPrinterConnected ? 'info' : 'error');
+      if (!res.ok && !res.noPrinterConnected) {
+        triggerPrinterAlert(res.message);
+      }
+    } finally {
+      setTestingKey(null);
+    }
+  };
+
+  const handleKickDrawerArea = async (area: PrinterArea) => {
+    setTestingKey(`drawer_${area.id}`);
+    try {
+      const res = await kickCashDrawerOnArea(area);
+      notify(res.message, res.ok ? 'success' : res.noPrinterConnected ? 'info' : 'error');
+      if (!res.ok && !res.noPrinterConnected) {
+        triggerPrinterAlert(res.message);
+      }
+    } finally {
+      setTestingKey(null);
+    }
+  };
+
   const openSlotModal = (slotKey: 'main' | 'co' | 'label', label: string, slot: PrinterSlotConfig) => {
     setDetectedIps([]);
     setShowAreaCats(false);
@@ -344,6 +377,8 @@ export const PrinterSettingsPanel: React.FC = () => {
           copyCount: Math.max(1, Math.round(area.copyCount || 1)),
           feedLines: area.feedLines ?? 0,
           disconnectAfterPrint: Boolean(area.disconnectAfterPrint),
+          openCashDrawer: Boolean(area.openCashDrawer),
+          cashDrawerPin: area.cashDrawerPin === 5 ? 5 : 2,
         },
       });
     } else {
@@ -475,10 +510,12 @@ export const PrinterSettingsPanel: React.FC = () => {
     onSelect: () => void;
     onClear: () => void;
     onTest: () => void;
+    onKickDrawer?: () => void;
     onDelete?: () => void;
     isCustom?: boolean;
   }) => {
     const isTesting = testingKey === params.rowKey;
+    const isKicking = testingKey === `drawer_${params.rowKey}`;
     const isConfirmingDel = params.isCustom && confirmDeleteId === params.rowKey;
     const RowIcon = params.Icon;
 
@@ -534,11 +571,28 @@ export const PrinterSettingsPanel: React.FC = () => {
             )}
           </div>
 
+          {params.onKickDrawer && (
+            <button
+              type="button"
+              disabled={isKicking}
+              onClick={params.onKickDrawer}
+              title="Tes Buka Laci Kasir"
+              className="shrink-0 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-2.5 text-xs font-bold text-slate-700 min-h-[50px] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              {isKicking ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#1d5bd6]" />
+              ) : (
+                <Inbox className="w-4 h-4 text-[#1d5bd6]" />
+              )}
+              <span className="hidden sm:inline">Buka Laci</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={isTesting}
             onClick={params.onTest}
-            className="shrink-0 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-4 sm:px-6 py-2.5 text-xs sm:text-sm font-bold text-white min-h-[50px] min-w-[100px] sm:min-w-[126px] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+            className="shrink-0 rounded-xl bg-[#1d5bd6] hover:bg-[#1749b0] px-4 sm:px-6 py-2.5 text-xs sm:text-sm font-bold text-white min-h-[50px] min-w-[96px] sm:min-w-[126px] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
           >
             {isTesting && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>{isTesting ? 'Kirim...' : 'Tes Cetak'}</span>
@@ -623,6 +677,10 @@ export const PrinterSettingsPanel: React.FC = () => {
             onSelect: () => openSlotModal('main', 'Main', mainSlot),
             onClear: () => handleClearSlot('main', mainSlot),
             onTest: () => void handleTestSlot('main', mainSlot, 'Printer Main'),
+            onKickDrawer:
+              mainSlot.printerType !== 'label' && mainSlot.openCashDrawer
+                ? () => void handleKickDrawerSlot('main', mainSlot, 'Printer Main')
+                : undefined,
           })}
 
           {renderPrinterRow({
@@ -676,6 +734,10 @@ export const PrinterSettingsPanel: React.FC = () => {
               onSelect: () => openAreaModal(area),
               onClear: () => handleClearArea(area),
               onTest: () => void handleTestArea(area),
+              onKickDrawer:
+                area.printerType !== 'label' && area.openCashDrawer
+                  ? () => void handleKickDrawerArea(area)
+                  : undefined,
               onDelete: () => deletePrinterArea(area.id),
             });
           })}
@@ -1570,15 +1632,67 @@ export const PrinterSettingsPanel: React.FC = () => {
               {/* Simple Checkboxes */}
               <div className="space-y-2">
                 {modalType === 'thermal' && (
-                  <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50">
-                    <span className="text-xs font-semibold text-slate-800">Potong Otomatis</span>
-                    <input
-                      type="checkbox"
-                      checked={modal.draft.autoCut !== false}
-                      onChange={(e) => updateModalDraft({ autoCut: e.target.checked })}
-                      className="w-4 h-4 accent-[#1d5bd6]"
-                    />
-                  </label>
+                  <>
+                    <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50">
+                      <span className="text-xs font-semibold text-slate-800">Potong Otomatis</span>
+                      <input
+                        type="checkbox"
+                        checked={modal.draft.autoCut !== false}
+                        onChange={(e) => updateModalDraft({ autoCut: e.target.checked })}
+                        className="w-4 h-4 accent-[#1d5bd6]"
+                      />
+                    </label>
+
+                    <div className="rounded-xl border border-slate-200 px-3.5 py-2.5 space-y-2">
+                      <label className="flex items-center justify-between gap-3 cursor-pointer">
+                        <div>
+                          <span className="block text-xs font-semibold text-slate-800">
+                            Buka Laci Kasir Otomatis (Cash Drawer)
+                          </span>
+                          <span className="block text-[11px] text-slate-500">
+                            Otomatis terbuka saat bayar Tunai (tidak untuk QRIS/Transfer/Debit) atau Tes Cetak.
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(modal.draft.openCashDrawer)}
+                          onChange={(e) =>
+                            updateModalDraft({
+                              openCashDrawer: e.target.checked,
+                              cashDrawerPin: modal.draft.cashDrawerPin === 5 ? 5 : 2,
+                            })
+                          }
+                          className="w-4 h-4 shrink-0 accent-[#1d5bd6]"
+                        />
+                      </label>
+                      {modal.draft.openCashDrawer && (
+                        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                          <span className="text-[11px] font-semibold text-slate-600">
+                            Pin Laci Kasir
+                          </span>
+                          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                            {([2, 5] as const).map((pin) => {
+                              const active = (modal.draft.cashDrawerPin === 5 ? 5 : 2) === pin;
+                              return (
+                                <button
+                                  key={pin}
+                                  type="button"
+                                  onClick={() => updateModalDraft({ cashDrawerPin: pin })}
+                                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                                    active
+                                      ? 'bg-[#1d5bd6] text-white'
+                                      : 'text-slate-600 hover:text-slate-900'
+                                  }`}
+                                >
+                                  Pin {pin}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
 
                 <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50">

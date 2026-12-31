@@ -6,9 +6,13 @@ import {
   PrinterSlotConfig,
 } from '../types/pos';
 import {
+  appendCashDrawerPulse,
+  buildCashDrawerPulse,
   buildEscPosOrderReceipt,
+  buildEscPosTestPrint,
   formatBluetoothPrinterError,
   getBluetoothPrefs,
+  orderHasCashPayment,
   printRawViaBluetooth,
 } from './bluetoothPrinter';
 import { buildLabelStickerBytes, buildTestLabelBytes } from './labelPrinter';
@@ -86,6 +90,8 @@ export function resolvePrinterSlotConfig(
       transportMode: legacyNet?.transportMode || 'bridge',
       bridgeUrl: legacyNet?.bridgeUrl || 'http://localhost:9101/print',
       disconnectAfterPrint: btPrefs.autoDisconnectAfterPrint,
+      openCashDrawer: Boolean(btPrefs.openCashDrawer),
+      cashDrawerPin: btPrefs.cashDrawerPin === 5 ? 5 : 2,
       copyCount: 1,
       autoCut: legacyNet?.autoCut ?? btPrefs.autoCut,
       autoPrintOnPayment: Boolean(settings.autoPrintMain),
@@ -171,22 +177,35 @@ function insertFeedLines(bytes: Uint8Array, feedLines?: number): Uint8Array {
   return out;
 }
 
+export interface DispatchSlotOptions {
+  kickDrawer?: boolean;
+  drawerPin?: 2 | 5;
+  overrideCopies?: number;
+}
+
 export async function dispatchBytesToSlot(
   slot: PrinterSlotConfig,
   bytes: Uint8Array,
-  roleLabel: string
+  roleLabel: string,
+  options?: DispatchSlotOptions
 ): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
-  const copies = Math.max(1, Math.min(10, Math.round(slot.copyCount || 1)));
+  const copies = Math.max(
+    1,
+    Math.min(10, Math.round(options?.overrideCopies ?? slot.copyCount ?? 1))
+  );
   const disconnectAfter = Boolean(slot.disconnectAfterPrint);
-  const payload =
+  const basePayload =
     slot.printerType === 'thermal' && (slot.feedLines || 0) > 0
       ? insertFeedLines(bytes, slot.feedLines)
       : bytes;
+  const shouldKick = Boolean(options?.kickDrawer) && slot.printerType !== 'label';
+  const drawerPin: 2 | 5 = (options?.drawerPin ?? slot.cashDrawerPin) === 5 ? 5 : 2;
+  const firstPayload = shouldKick ? appendCashDrawerPulse(basePayload, drawerPin) : basePayload;
 
   if (isUsbModule(slot.printerModule)) {
     for (let c = 0; c < copies; c++) {
       const res = await printRawViaUsb(
-        payload,
+        c === 0 ? firstPayload : basePayload,
         slot.usbDeviceId,
         c === copies - 1 ? disconnectAfter : false
       );
@@ -230,7 +249,7 @@ export async function dispatchBytesToSlot(
     };
     let lastMsg = '';
     for (let c = 0; c < copies; c++) {
-      const res = await sendBytesViaNetwork(netArea, payload);
+      const res = await sendBytesViaNetwork(netArea, c === 0 ? firstPayload : basePayload);
       lastMsg = res.statusMessage;
       if (res.status === 'failed') {
         return {
@@ -247,7 +266,45 @@ export async function dispatchBytesToSlot(
   }
 
   // Bluetooth General or Bluetooth General L
-  const btRes = await printRawViaBluetooth(payload, slot.bluetoothDeviceId, {
+  if (shouldKick && copies > 1) {
+    const firstRes = await printRawViaBluetooth(firstPayload, slot.bluetoothDeviceId, {
+      disconnectAfterPrint: false,
+      largeMode: slot.printerModule === 'bluetooth_general_l',
+      copyCount: 1,
+    });
+    if (!firstRes.ok) {
+      return {
+        ok: false,
+        noPrinterConnected: firstRes.noPrinterConnected,
+        message: formatBluetoothPrinterError(
+          roleLabel,
+          firstRes.message,
+          slot.bluetoothDeviceId,
+          slot.bluetoothDeviceName || firstRes.deviceName
+        ),
+      };
+    }
+    const restRes = await printRawViaBluetooth(basePayload, slot.bluetoothDeviceId, {
+      disconnectAfterPrint: disconnectAfter,
+      largeMode: slot.printerModule === 'bluetooth_general_l',
+      copyCount: copies - 1,
+    });
+    if (!restRes.ok) {
+      return {
+        ok: false,
+        noPrinterConnected: restRes.noPrinterConnected,
+        message: formatBluetoothPrinterError(
+          roleLabel,
+          restRes.message,
+          slot.bluetoothDeviceId,
+          slot.bluetoothDeviceName || restRes.deviceName
+        ),
+      };
+    }
+    return { ok: true, message: `Berhasil mencetak ${copies} copy (${roleLabel}).` };
+  }
+
+  const btRes = await printRawViaBluetooth(firstPayload, slot.bluetoothDeviceId, {
     disconnectAfterPrint: disconnectAfter,
     largeMode: slot.printerModule === 'bluetooth_general_l',
     copyCount: copies,
@@ -265,6 +322,22 @@ export async function dispatchBytesToSlot(
     };
   }
   return { ok: true, message: btRes.message };
+}
+
+export async function kickCashDrawerOnSlot(
+  slot: PrinterSlotConfig,
+  roleLabel = 'Printer Main'
+): Promise<{ ok: boolean; message: string; noPrinterConnected?: boolean }> {
+  const pulse = buildCashDrawerPulse(slot.cashDrawerPin === 5 ? 5 : 2);
+  const bytes = new Uint8Array(2 + pulse.length);
+  bytes[0] = 0x1b;
+  bytes[1] = 0x40;
+  bytes.set(pulse, 2);
+  const res = await dispatchBytesToSlot(slot, bytes, roleLabel, { overrideCopies: 1 });
+  return {
+    ...res,
+    message: res.ok ? `Sinyal buka laci kasir dikirim ke ${roleLabel}.` : res.message,
+  };
 }
 
 export async function dispatchOrderToMainSlot(
@@ -289,7 +362,19 @@ export async function dispatchOrderToMainSlot(
           autoCut: slot.autoCut !== false,
           autoDisconnectAfterPrint: Boolean(slot.disconnectAfterPrint),
         });
-  return dispatchBytesToSlot(slot, bytes, isPreBill ? 'Bill / Tagihan' : 'Printer Main');
+  return dispatchBytesToSlot(
+    slot,
+    bytes,
+    isPreBill ? 'Bill / Tagihan' : 'Printer Main',
+    {
+      kickDrawer:
+        !isPreBill &&
+        slot.printerType !== 'label' &&
+        Boolean(slot.openCashDrawer) &&
+        orderHasCashPayment(order),
+      drawerPin: slot.cashDrawerPin === 5 ? 5 : 2,
+    }
+  );
 }
 
 export async function dispatchOrderToLabelSlot(
@@ -321,46 +406,15 @@ export async function testSlotPrinter(
       autoCut: Boolean(slot.autoCut),
     });
   } else {
-    const dummyOrder: Order = {
-      id: 'ord_test',
-      orderNumber: 'TEST-PRINT',
-      queueNumber: 1,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      paidAt: new Date().toISOString(),
-      status: 'paid',
-      orderType: 'Dine In',
-      tableName: 'Meja 01',
-      customerName: 'Test Print',
-      guestCount: 1,
-      cashierId: 'usr_owner',
-      cashierName: 'Kasir Demo',
-      items: [
-        {
-          lineId: 'ln_test',
-          productId: 'prd_test',
-          sku: '000001',
-          name: `Test ${roleLabel}`,
-          unitPrice: 15000,
-          cost: 5000,
-          qty: 1,
-        },
-      ],
-      subtotal: 15000,
-      discountAmount: 0,
-      taxAmount: 0,
-      serviceAmount: 0,
-      total: 15000,
-      paymentMethod: 'Tunai',
-      payments: [{ method: 'Tunai', amount: 15000 }],
-      cashReceived: 20000,
-      changeAmount: 5000,
-    };
-    bytes = buildEscPosOrderReceipt(dummyOrder, settings, slot.paperSize, false, {
+    bytes = buildEscPosTestPrint(settings, roleLabel, slot.paperSize, {
       ...btPrefs,
       paperSize: slot.paperSize,
       autoCut: slot.autoCut !== false,
     });
   }
-  return dispatchBytesToSlot(slot, bytes, roleLabel);
+  return dispatchBytesToSlot(slot, bytes, roleLabel, {
+    overrideCopies: 1,
+    kickDrawer: slot.printerType !== 'label' && Boolean(slot.openCashDrawer),
+    drawerPin: slot.cashDrawerPin === 5 ? 5 : 2,
+  });
 }
