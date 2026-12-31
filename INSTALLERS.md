@@ -6,11 +6,11 @@ Aplikasi desktop Windows (`.msi`) dan Android (`.apk`) tetap terhubung ke server
 
 1. Push/sync project ini ke repository GitHub Anda.
 2. Buka tab **Actions** → pilih workflow **Build Installers (MSI & APK)** → klik **Run workflow**.
-3. Setelah selesai (±3–5 menit), download file installer dari bagian **Artifacts**:
-   - **EZ-POS-Windows-MSI** → `EZ-POS-Setup-2.15.0.msi`
-   - **EZ-POS-Android-APK** → `EZ-POS-Android.apk`
+3. Setelah selesai (±3–5 menit), buka halaman **Releases** di sisi kanan halaman utama repo GitHub Anda dan langsung download:
+   - `EZ-POS-Setup-2.15.0.msi` (Windows)
+   - `EZ-POS-Android.apk` (Android)
 
-> **Otomatis ke GitHub Releases:** Jika Anda membuat/push tag versi (contoh: `git tag v2.15.0 && git push origin v2.15.0`), kedua file `.msi` dan `.apk` otomatis dipublikasikan di halaman **Releases**.
+> Setiap kali Anda menjalankan **Run workflow** (atau push tag versi `v*`), kedua file `.msi` dan `.apk` otomatis diperbarui di halaman **Releases**.
 
 ## Cara Pakai Printer LAN / WiFi
 
