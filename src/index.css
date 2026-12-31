@@ -91,6 +91,19 @@
     visibility: visible !important;
   }
 
+  html,
+  body[data-print-target="sales-summary"],
+  body[data-print-target="sales-summary"] #root,
+  body[data-print-target="sales-summary"] .overflow-hidden,
+  body[data-print-target="sales-summary"] .overflow-y-auto,
+  body[data-print-target="sales-summary"] .h-dvh,
+  body[data-print-target="sales-summary"] .h-full {
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
   body[data-print-target="sales-summary"] #sales-summary-print {
     position: absolute !important;
     left: 0 !important;

@@ -28,6 +28,7 @@ interface ElectronNativeBridge {
 interface AndroidNativeBridge {
   getPlatform?: () => string;
   getVersionName?: () => string;
+  printHtml?: (jobName: string, htmlContent: string) => void;
   printTcp: (callbackId: string, ip: string, port: number, dataBase64: string) => void;
   scanLan: (callbackId: string, port: number) => void;
 }
@@ -201,4 +202,80 @@ export async function scanLanNative(port = 9100): Promise<NativeScanResult> {
     printers: [],
     message: 'Pemindaian LAN langsung hanya tersedia di aplikasi EZ POS (.msi / .apk).',
   };
+}
+
+export function canPrintHtmlNative(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.EzPosAndroidBridge?.printHtml === 'function'
+  );
+}
+
+/**
+ * Mencetak dokumen HTML laporan secara andal di semua platform:
+ * - Android APK: menggunakan native Android PrintManager (bebas bug window.print()).
+ * - Web / Windows Electron: menggunakan iframe tersembunyi (bebas popup blocker).
+ */
+export function printHtmlDocument(title: string, html: string): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+
+  if (canPrintHtmlNative()) {
+    try {
+      window.EzPosAndroidBridge!.printHtml!(title || 'Laporan EZ POS', html);
+      return true;
+    } catch (err) {
+      console.warn('Android printHtml failed:', err);
+    }
+  }
+
+  try {
+    const existing = document.getElementById('ezpos-hidden-print-frame');
+    if (existing) existing.remove();
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'ezpos-hidden-print-frame';
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      iframe.remove();
+      return false;
+    }
+
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    let printed = false;
+    const triggerPrint = () => {
+      if (printed) return;
+      printed = true;
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch (err) {
+        console.warn('Iframe print failed:', err);
+      } finally {
+        setTimeout(() => {
+          iframe.remove();
+        }, 60000);
+      }
+    };
+
+    iframe.onload = () => setTimeout(triggerPrint, 120);
+    setTimeout(triggerPrint, 350);
+    return true;
+  } catch (err) {
+    console.warn('printHtmlDocument failed:', err);
+    return false;
+  }
 }

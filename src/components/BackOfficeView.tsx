@@ -1139,6 +1139,8 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
           hideOrderTotal: u.permissions?.hideOrderTotal ?? false,
           canViewBackOfficeLink: u.permissions?.canViewBackOfficeLink ?? u.role === 'owner',
           attendanceOnly: u.permissions?.attendanceOnly ?? u.role === 'absensi',
+          canViewStockIn: u.permissions?.canViewStockIn ?? true,
+          canViewStockOut: u.permissions?.canViewStockOut ?? true,
         },
       });
     } else {
@@ -1162,6 +1164,8 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
           hideOrderTotal: false,
           canViewBackOfficeLink: false,
           attendanceOnly: false,
+          canViewStockIn: true,
+          canViewStockOut: true,
         },
       });
     }
@@ -3027,6 +3031,11 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
                       <p>Akses Hapus / Batalkan Order: {u.permissions.canVoidWithoutOtp ? 'Ya' : 'Tidak'}</p>
                       <p>Beri Diskon: {u.permissions.canGiveDiscount !== false ? 'Ya' : 'Tidak'}</p>
                       <p>Laporan Penjualan: {u.permissions.canViewReports !== false ? 'Tampil' : 'Disembunyikan'}</p>
+                      <p>
+                        Stok Masuk / Keluar:{' '}
+                        {u.permissions.canViewStockIn !== false ? 'IN Tampil' : 'IN Disembunyikan'} ·{' '}
+                        {u.permissions.canViewStockOut !== false ? 'OUT Tampil' : 'OUT Disembunyikan'}
+                      </p>
                       <p>Total di Pesanan: {u.permissions.hideOrderTotal ? 'Disembunyikan' : 'Tampil'}</p>
                       <p>
                         Link Back Office di Pengaturan:{' '}
@@ -4430,6 +4439,8 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
                                       hideOrderTotal: false,
                                       canViewBackOfficeLink: true,
                                       attendanceOnly: false,
+                                      canViewStockIn: true,
+                                      canViewStockOut: true,
                                     }
                                   : role === 'absensi'
                                   ? {
@@ -4443,6 +4454,8 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
                                       hideOrderTotal: false,
                                       canViewBackOfficeLink: false,
                                       attendanceOnly: true,
+                                      canViewStockIn: false,
+                                      canViewStockOut: false,
                                     }
                                   : {
                                       ...u.permissions,
@@ -4592,6 +4605,54 @@ export const BackOfficeView: React.FC<BackOfficeViewProps> = ({
                                     permissions: {
                                       ...u.permissions,
                                       canViewReports: !e.target.checked,
+                                    },
+                                  }
+                                : u
+                            )
+                          }
+                          className="w-4 h-4 accent-[#1d5bd6]"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-slate-700">
+                          Sembunyikan Stok Masuk (Stock IN)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={editingUser.permissions.canViewStockIn === false}
+                          onChange={(e) =>
+                            setEditingUser((u) =>
+                              u
+                                ? {
+                                    ...u,
+                                    permissions: {
+                                      ...u.permissions,
+                                      canViewStockIn: !e.target.checked,
+                                    },
+                                  }
+                                : u
+                            )
+                          }
+                          className="w-4 h-4 accent-[#1d5bd6]"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-slate-700">
+                          Sembunyikan Stok Keluar (Stock OUT)
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={editingUser.permissions.canViewStockOut === false}
+                          onChange={(e) =>
+                            setEditingUser((u) =>
+                              u
+                                ? {
+                                    ...u,
+                                    permissions: {
+                                      ...u.permissions,
+                                      canViewStockOut: !e.target.checked,
                                     },
                                   }
                                 : u

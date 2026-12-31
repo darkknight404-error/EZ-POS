@@ -2,15 +2,22 @@ package com.ezpos.kasir;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
 import android.util.Base64;
 import android.view.ViewGroup;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
@@ -52,13 +59,16 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends AppCompatActivity {
 
-    private static final String DEFAULT_SERVER_URL = "https://ezpos-kasir.vercel.app";
+    private static final String DEFAULT_SERVER_URL = BuildConfig.START_URL;
     private static final String PREFS_NAME = "ezpos_native_prefs";
     private static final String KEY_LAST_VERSION_CODE = "last_version_code";
+    private static final String KEY_PERMISSIONS_PROMPTED = "permissions_prompted_v1";
     private static final int REQ_CAMERA = 1001;
+    private static final int REQ_STARTUP_PERMISSIONS = 1002;
     private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9.:-]+$");
 
     private WebView webView;
+    private WebView printWebView;
     private ExecutorService ioExecutor;
     private boolean needsSwCacheReset = false;
 
@@ -110,6 +120,69 @@ public class MainActivity extends AppCompatActivity {
         headers.put("Cache-Control", "no-cache, no-store, must-revalidate");
         headers.put("Pragma", "no-cache");
         webView.loadUrl(DEFAULT_SERVER_URL, headers);
+
+        promptStartupPermissionsIfNeeded(prefs);
+    }
+
+    private List<String> getMissingStartupPermissions() {
+        List<String> needed = new ArrayList<>();
+        String[] base = new String[]{
+                Manifest.permission.CAMERA,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+        };
+        for (String perm : base) {
+            if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(perm);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                    != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.BLUETOOTH_CONNECT);
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN)
+                    != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.BLUETOOTH_SCAN);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS);
+            }
+        }
+        return needed;
+    }
+
+    private void promptStartupPermissionsIfNeeded(SharedPreferences prefs) {
+        if (prefs.getBoolean(KEY_PERMISSIONS_PROMPTED, false)) {
+            return;
+        }
+        List<String> missing = getMissingStartupPermissions();
+        if (missing.isEmpty()) {
+            prefs.edit().putBoolean(KEY_PERMISSIONS_PROMPTED, true).apply();
+            return;
+        }
+        final String[] permArray = missing.toArray(new String[0]);
+        final String appLabel = "bo".equals(BuildConfig.APP_FLAVOR) ? "EZ POS Owner" : "EZ POS";
+        webView.postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            new AlertDialog.Builder(this)
+                    .setTitle("Izin Perangkat " + appLabel)
+                    .setMessage("Agar semua fitur berjalan lancar, izinkan akses berikut:\n\n"
+                            + "• Kamera — scan QR/barcode & foto absensi\n"
+                            + "• Lokasi & Bluetooth — deteksi printer thermal & scanner\n"
+                            + "• Notifikasi — info pesanan & update aplikasi")
+                    .setCancelable(false)
+                    .setPositiveButton("Izinkan Sekarang", (dialog, which) -> {
+                        prefs.edit().putBoolean(KEY_PERMISSIONS_PROMPTED, true).apply();
+                        ActivityCompat.requestPermissions(this, permArray, REQ_STARTUP_PERMISSIONS);
+                    })
+                    .setNegativeButton("Nanti Saja", (dialog, which) ->
+                            prefs.edit().putBoolean(KEY_PERMISSIONS_PROMPTED, true).apply())
+                    .show();
+        }, 650);
     }
 
     private int getCurrentVersionCode() {
@@ -233,6 +306,28 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onGeolocationPermissionsShowPrompt(final String origin, final GeolocationPermissions.Callback callback) {
+                runOnUiThread(() -> {
+                    boolean trusted = isTrustedUrl(origin);
+                    boolean hasFine = ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_FINE_LOCATION)
+                            == PackageManager.PERMISSION_GRANTED;
+                    boolean hasCoarse = ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                            == PackageManager.PERMISSION_GRANTED;
+                    if (trusted && !hasFine && !hasCoarse) {
+                        ActivityCompat.requestPermissions(
+                                MainActivity.this,
+                                new String[]{
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                },
+                                REQ_STARTUP_PERMISSIONS
+                        );
+                    }
+                    callback.invoke(origin, trusted, false);
+                });
+            }
+
+            @Override
             public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
                 final WebView popupWebView = new WebView(MainActivity.this);
                 configureWebView(popupWebView, false);
@@ -329,6 +424,10 @@ public class MainActivity extends AppCompatActivity {
         if (ioExecutor != null) {
             ioExecutor.shutdownNow();
         }
+        if (printWebView != null) {
+            printWebView.destroy();
+            printWebView = null;
+        }
         if (webView != null) {
             webView.destroy();
         }
@@ -349,6 +448,50 @@ public class MainActivity extends AppCompatActivity {
             } catch (Exception ignored) {
                 return "";
             }
+        }
+
+        @JavascriptInterface
+        public String getAppFlavor() {
+            return BuildConfig.APP_FLAVOR;
+        }
+
+        @JavascriptInterface
+        public void printHtml(final String jobName, final String htmlContent) {
+            runOnUiThread(() -> {
+                String currentUrl = webView != null ? webView.getUrl() : "";
+                if (!isTrustedUrl(currentUrl) || htmlContent == null || htmlContent.isEmpty()) {
+                    return;
+                }
+                try {
+                    if (printWebView != null) {
+                        printWebView.destroy();
+                    }
+                    final WebView pw = new WebView(MainActivity.this);
+                    printWebView = pw;
+                    WebSettings s = pw.getSettings();
+                    s.setJavaScriptEnabled(false);
+                    s.setDomStorageEnabled(false);
+                    s.setAllowFileAccess(false);
+                    final String safeName = (jobName == null || jobName.trim().isEmpty())
+                            ? "Laporan EZ POS"
+                            : jobName.trim();
+                    pw.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public void onPageFinished(WebView view, String url) {
+                            try {
+                                PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                                if (pm != null) {
+                                    PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(safeName);
+                                    pm.print(safeName, adapter, new PrintAttributes.Builder().build());
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    });
+                    pw.loadDataWithBaseURL(DEFAULT_SERVER_URL, htmlContent, "text/html", "UTF-8", null);
+                } catch (Exception ignored) {
+                }
+            });
         }
 
         @JavascriptInterface

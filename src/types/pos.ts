@@ -11,6 +11,8 @@ export interface UserPermissions {
   hideOrderTotal?: boolean;
   canViewBackOfficeLink?: boolean;
   attendanceOnly?: boolean;
+  canViewStockIn?: boolean;
+  canViewStockOut?: boolean;
 }
 
 export interface User {

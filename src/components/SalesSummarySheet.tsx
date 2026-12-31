@@ -1,5 +1,6 @@
 import React from 'react';
 import { formatRupiah } from '../utils/format';
+import { printHtmlDocument } from '../utils/nativePrint';
 import { SalesSummaryMode, SalesSummaryReportData } from '../utils/salesSummaryReport';
 
 interface SalesSummarySheetProps {
@@ -11,6 +12,54 @@ interface SalesSummarySheetProps {
 
 export const triggerSalesSummaryPrint = (): void => {
   if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const el = document.getElementById('sales-summary-print');
+  if (!el) return;
+
+  const styleTags = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
+    .map((node) => node.outerHTML)
+    .join('\n');
+
+  const html = `<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Ringkasan Penjualan EZ POS</title>
+  ${styleTags}
+  <style>
+    @page { size: auto; margin: 8mm; }
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+      height: auto !important;
+      overflow: visible !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    #sales-summary-print {
+      visibility: visible !important;
+      position: static !important;
+      box-shadow: none !important;
+      border: none !important;
+      max-width: none !important;
+      width: 100% !important;
+      padding: 4mm !important;
+      margin: 0 !important;
+    }
+    #sales-summary-print * {
+      visibility: visible !important;
+    }
+  </style>
+</head>
+<body>
+  ${el.outerHTML}
+</body>
+</html>`;
+
+  const ok = printHtmlDocument('Ringkasan Penjualan EZ POS', html);
+  if (ok) return;
+
   document.body.dataset.printTarget = 'sales-summary';
   const cleanup = () => {
     delete document.body.dataset.printTarget;
@@ -18,8 +67,7 @@ export const triggerSalesSummaryPrint = (): void => {
   };
   window.addEventListener('afterprint', cleanup);
   window.print();
-  // Fallback cleanup if browser doesn't fire afterprint reliably
-  setTimeout(cleanup, 1500);
+  setTimeout(cleanup, 30000);
 };
 
 export const SalesSummarySheet: React.FC<SalesSummarySheetProps> = ({

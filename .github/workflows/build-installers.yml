@@ -69,18 +69,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Android .apk
+      - name: Build Android APKs (POS & Owner BO)
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        run: gradle assemblePosDebug assembleBoDebug --no-daemon
 
-      - name: Rename APK output
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk EZ-POS-Android.apk
+      - name: Rename APK outputs
+        run: |
+          cp android/app/build/outputs/apk/pos/debug/app-pos-debug.apk EZ-POS-Android.apk
+          cp android/app/build/outputs/apk/bo/debug/app-bo-debug.apk EZ-POS-Owner-BO.apk
 
-      - name: Upload Android .apk artifact
+      - name: Upload Android APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: EZ-POS-Android-APK
-          path: EZ-POS-Android.apk
+          path: |
+            EZ-POS-Android.apk
+            EZ-POS-Owner-BO.apk
           if-no-files-found: error
 
   release:

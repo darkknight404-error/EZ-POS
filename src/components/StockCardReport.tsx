@@ -13,6 +13,7 @@ import {
 import { usePOS } from '../context/POSContext';
 import { StockMovement, StockMovementType } from '../types/pos';
 import { formatDateTime, formatRupiah } from '../utils/format';
+import { printHtmlDocument } from '../utils/nativePrint';
 import {
   formatMultiUnitStock,
   formatSignedStockDelta,
@@ -71,7 +72,9 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
   onChangeStartDate,
   onChangeEndDate,
 }) => {
-  const { state, addStockMovement, notify } = usePOS();
+  const { state, currentUser, addStockMovement, notify } = usePOS();
+  const canViewStockIn = currentUser?.permissions?.canViewStockIn !== false;
+  const canViewStockOut = currentUser?.permissions?.canViewStockOut !== false;
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | StockMovementType>('all');
   const [selectedItemKey, setSelectedItemKey] = useState<string>('all');
@@ -80,7 +83,9 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
   // Modal state
   const [formTargetType, setFormTargetType] = useState<'product' | 'ingredient'>('product');
   const [formTargetId, setFormTargetId] = useState('');
-  const [formMoveType, setFormMoveType] = useState<'in' | 'out' | 'opname'>('in');
+  const [formMoveType, setFormMoveType] = useState<'in' | 'out' | 'opname'>(
+    canViewStockIn ? 'in' : canViewStockOut ? 'out' : 'opname'
+  );
   const [formUnitId, setFormUnitId] = useState('');
   const [formQty, setFormQty] = useState('1');
   const [formRef, setFormRef] = useState('');
@@ -97,6 +102,8 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
   const filteredMovements = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (state.stockMovements || []).filter((mv) => {
+      if (!canViewStockIn && mv.movementType === 'in') return false;
+      if (!canViewStockOut && mv.movementType === 'out') return false;
       const t = new Date(mv.createdAt).getTime();
       if (t < startMs || t > endMs) return false;
       if (typeFilter !== 'all' && mv.movementType !== typeFilter) return false;
@@ -109,7 +116,7 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
       }
       return true;
     });
-  }, [state.stockMovements, startMs, endMs, typeFilter, selectedItemKey, search]);
+  }, [state.stockMovements, startMs, endMs, typeFilter, selectedItemKey, search, canViewStockIn, canViewStockOut]);
 
   const kpis = useMemo(() => {
     let totalIn = 0;
@@ -205,48 +212,46 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
   };
 
   const handlePrintStockCard = () => {
+    const escapeHtml = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const htmlRows = filteredMovements
       .map(
         (mv) => `
       <tr>
-        <td>${formatDateTime(mv.createdAt)}</td>
-        <td>${mv.targetName}</td>
-        <td>${MOVEMENT_META[mv.movementType]?.label || mv.movementType}</td>
-        <td style="text-align:right">${formatStockNumber(mv.qtyBefore)} ${mv.unit}</td>
-        <td style="text-align:right;font-weight:700;color:${mv.qtyChange >= 0 ? '#047857' : '#be123c'}">${formatSignedStockDelta(mv.qtyChange, mv.unit)}</td>
-        <td style="text-align:right;font-weight:700">${formatStockNumber(mv.qtyAfter)} ${mv.unit}</td>
-        <td>${mv.reference ? `[${mv.reference}] ` : ''}${mv.note || '-'}</td>
+        <td>${escapeHtml(formatDateTime(mv.createdAt))}</td>
+        <td>${escapeHtml(mv.targetName)}</td>
+        <td>${escapeHtml(MOVEMENT_META[mv.movementType]?.label || mv.movementType)}</td>
+        <td style="text-align:right">${escapeHtml(formatStockNumber(mv.qtyBefore))} ${escapeHtml(mv.unit)}</td>
+        <td style="text-align:right;font-weight:700;color:${mv.qtyChange >= 0 ? '#047857' : '#be123c'}">${escapeHtml(formatSignedStockDelta(mv.qtyChange, mv.unit))}</td>
+        <td style="text-align:right;font-weight:700">${escapeHtml(formatStockNumber(mv.qtyAfter))} ${escapeHtml(mv.unit)}</td>
+        <td>${mv.reference ? `[${escapeHtml(mv.reference)}] ` : ''}${escapeHtml(mv.note || '-')}</td>
       </tr>`
       )
       .join('');
-    const w = window.open('', '_blank', 'width=900,height=650');
-    if (!w) {
-      notify('Popup print diblokir browser.', 'error');
-      return;
+    const html = `<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><title>Kartu Stok ${escapeHtml(state.settings.outletName)}</title>
+<style>
+  @page { size: auto; margin: 10mm; }
+  body { font-family: Arial, sans-serif; padding: 12px; color: #0f172a; margin: 0; background: #fff; }
+  h2 { margin: 0 0 4px; font-size: 18px; }
+  p { margin: 0 0 14px; font-size: 12px; color: #475569; }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+  th { background: #eff6ff; color: #1e3a8a; }
+</style></head><body>
+<h2>Kartu Stok — ${escapeHtml(state.settings.outletName)}</h2>
+<p>Periode: ${escapeHtml(startDate)} s/d ${escapeHtml(endDate)} · Total mutasi: ${filteredMovements.length}</p>
+<table>
+  <thead><tr>
+    <th>Waktu</th><th>Item</th><th>Jenis</th><th>Sebelum</th><th>Mutasi</th><th>Sesudah</th><th>Catatan</th>
+  </tr></thead>
+  <tbody>${htmlRows || '<tr><td colspan="7">Tidak ada data</td></tr>'}</tbody>
+</table>
+</body></html>`;
+    const ok = printHtmlDocument(`Kartu Stok ${state.settings.outletName}`, html);
+    if (!ok) {
+      notify('Gagal membuka dialog cetak. Coba gunakan fitur Export Excel.', 'error');
     }
-    w.document.write(`
-      <html><head><title>Kartu Stok ${state.settings.outletName}</title>
-      <style>
-        body { font-family: Arial, sans-serif; padding: 20px; color: #0f172a; }
-        h2 { margin: 0 0 4px; }
-        p { margin: 0 0 14px; font-size: 12px; color: #475569; }
-        table { width: 100%; border-collapse: collapse; font-size: 11px; }
-        th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
-        th { background: #eff6ff; color: #1e3a8a; }
-      </style></head><body>
-      <h2>Kartu Stok — ${state.settings.outletName}</h2>
-      <p>Periode: ${startDate} s/d ${endDate} · Total mutasi: ${filteredMovements.length}</p>
-      <table>
-        <thead><tr>
-          <th>Waktu</th><th>Item</th><th>Jenis</th><th>Sebelum</th><th>Mutasi</th><th>Sesudah</th><th>Catatan</th>
-        </tr></thead>
-        <tbody>${htmlRows || '<tr><td colspan="7">Tidak ada data</td></tr>'}</tbody>
-      </table>
-      </body></html>
-    `);
-    w.document.close();
-    w.focus();
-    w.print();
   };
 
   return (
@@ -300,8 +305,8 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
               className="rounded-xl border border-blue-200/75 bg-white px-3 py-2 text-xs font-semibold min-h-[38px]"
             >
               <option value="all">Semua</option>
-              <option value="in">Stok Masuk</option>
-              <option value="out">Stok Keluar</option>
+              {canViewStockIn && <option value="in">Stok Masuk</option>}
+              {canViewStockOut && <option value="out">Stok Keluar</option>}
               <option value="sale">Penjualan POS</option>
               <option value="void">Void / Batal</option>
               <option value="opname">Opname</option>
@@ -311,22 +316,26 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => openMovementModal('in')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white min-h-[38px]"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Stok Masuk</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openMovementModal('out')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 py-2 text-xs font-bold text-white min-h-[38px]"
-          >
-            <ArrowUpRight className="w-3.5 h-3.5" />
-            <span>Stok Keluar</span>
-          </button>
+          {canViewStockIn && (
+            <button
+              type="button"
+              onClick={() => openMovementModal('in')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white min-h-[38px]"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Stok Masuk</span>
+            </button>
+          )}
+          {canViewStockOut && (
+            <button
+              type="button"
+              onClick={() => openMovementModal('out')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 py-2 text-xs font-bold text-white min-h-[38px]"
+            >
+              <ArrowUpRight className="w-3.5 h-3.5" />
+              <span>Stok Keluar</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleExportExcel()}
@@ -347,25 +356,37 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
       </div>
 
       {/* KPI Summary */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white/92 rounded-2xl border border-emerald-200/60 p-4 shadow-xs">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
-            <ArrowDownLeft className="w-3.5 h-3.5" />
-            <span>Total Stok Masuk</span>
+      <div
+        className={`grid gap-3 ${
+          canViewStockIn && canViewStockOut
+            ? 'grid-cols-2 lg:grid-cols-4'
+            : canViewStockIn || canViewStockOut
+            ? 'grid-cols-1 sm:grid-cols-3'
+            : 'grid-cols-2'
+        }`}
+      >
+        {canViewStockIn && (
+          <div className="bg-white/92 rounded-2xl border border-emerald-200/60 p-4 shadow-xs">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-700">
+              <ArrowDownLeft className="w-3.5 h-3.5" />
+              <span>Total Stok Masuk</span>
+            </div>
+            <p className="text-xl font-extrabold font-mono-num text-slate-900 mt-1">
+              +{formatStockNumber(kpis.totalIn)}
+            </p>
           </div>
-          <p className="text-xl font-extrabold font-mono-num text-slate-900 mt-1">
-            +{formatStockNumber(kpis.totalIn)}
-          </p>
-        </div>
-        <div className="bg-white/92 rounded-2xl border border-rose-200/60 p-4 shadow-xs">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-700">
-            <ArrowUpRight className="w-3.5 h-3.5" />
-            <span>Stok Keluar Manual</span>
+        )}
+        {canViewStockOut && (
+          <div className="bg-white/92 rounded-2xl border border-rose-200/60 p-4 shadow-xs">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-rose-700">
+              <ArrowUpRight className="w-3.5 h-3.5" />
+              <span>Stok Keluar Manual</span>
+            </div>
+            <p className="text-xl font-extrabold font-mono-num text-slate-900 mt-1">
+              -{formatStockNumber(kpis.totalOut)}
+            </p>
           </div>
-          <p className="text-xl font-extrabold font-mono-num text-slate-900 mt-1">
-            -{formatStockNumber(kpis.totalOut)}
-          </p>
-        </div>
+        )}
         <div className="bg-white/92 rounded-2xl border border-blue-200/60 p-4 shadow-xs">
           <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#1d5bd6]">
             <Package className="w-3.5 h-3.5" />
@@ -546,11 +567,11 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
               </button>
             </div>
             <div className="p-5 space-y-3.5">
-              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-xl">
+              <div className="flex gap-1.5 bg-slate-100 p-1 rounded-xl">
                 {(
                   [
-                    { id: 'in', label: 'Stok Masuk' },
-                    { id: 'out', label: 'Stok Keluar' },
+                    ...(canViewStockIn ? ([{ id: 'in', label: 'Stok Masuk' }] as const) : []),
+                    ...(canViewStockOut ? ([{ id: 'out', label: 'Stok Keluar' }] as const) : []),
                     { id: 'opname', label: 'Set Stok' },
                   ] as const
                 ).map((m) => (
@@ -558,7 +579,7 @@ export const StockCardReport: React.FC<StockCardReportProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => setFormMoveType(m.id)}
-                    className={`rounded-lg py-2 text-xs font-bold transition ${
+                    className={`flex-1 rounded-lg py-2 text-xs font-bold transition ${
                       formMoveType === m.id
                         ? 'bg-white text-[#1d5bd6] shadow-xs'
                         : 'text-slate-600'

@@ -5,6 +5,7 @@ import {
   Camera,
   Check,
   ChefHat,
+  ChevronDown,
   Clock,
   Cloud,
   Code2,
@@ -47,6 +48,7 @@ import {
   UserCheck,
   Users,
   Wifi,
+  X,
 } from 'lucide-react';
 import { usePOS } from '../context/POSContext';
 import { PWAInstallButton } from '../hooks/usePWAInstall';
@@ -137,6 +139,7 @@ export const SettingsView: React.FC = () => {
   const { isFnb, tablesEnabled, supportsPrinterAreas } = getBusinessFeatures(state.settings);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('outlet');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pinOld, setPinOld] = useState('');
   const [pinNew, setPinNew] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
@@ -594,28 +597,162 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
-        {/* Mobile Category Dropdown (< lg) */}
-        <div className="lg:hidden bg-white/95 rounded-2xl border border-white/90 ring-1 ring-blue-200/45 shadow-sm p-2.5">
-          <label className="sr-only" htmlFor="settings-tab-select">
-            Pilih Bagian Pengaturan
-          </label>
-          <select
-            id="settings-tab-select"
-            value={activeTab}
-            onChange={(e) => setActiveTab(e.target.value as SettingsTab)}
-            className="w-full rounded-xl bg-blue-50/60 border border-blue-200/70 px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-[#1d5bd6]"
-          >
-            {tabGroups.map((group) => (
-              <optgroup key={group.groupLabel} label={group.groupLabel}>
-                {group.items.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label} — {t.subtitle}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-        </div>
+        {/* Mobile Category Selector & Bottom Sheet (< lg) */}
+        {(() => {
+          const allItems = tabGroups.flatMap((g) =>
+            g.items.map((item) => ({ ...item, groupLabel: g.groupLabel }))
+          );
+          const currentItem = allItems.find((i) => i.id === activeTab) || allItems[0];
+          const CurrentIcon = currentItem?.icon || Settings;
+          return (
+            <>
+              <div className="lg:hidden space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(true)}
+                  className="w-full flex items-center justify-between gap-3 rounded-2xl bg-white/95 border border-blue-200/70 ring-1 ring-blue-100 shadow-sm px-3.5 py-3 text-left active:scale-[0.99] transition"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1d5bd6] to-[#1549b8] text-white flex items-center justify-center shrink-0 shadow-xs">
+                      <CurrentIcon className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#1d5bd6]">
+                        {currentItem?.groupLabel || 'Pengaturan'}
+                      </p>
+                      <p className="text-sm font-extrabold text-slate-900 truncate leading-tight">
+                        {currentItem?.label}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                        {currentItem?.subtitle}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="inline-flex items-center gap-1 rounded-xl bg-blue-50 border border-blue-200/70 px-2.5 py-1.5 text-[11px] font-bold text-[#1d5bd6] shrink-0">
+                    <span>Menu</span>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </div>
+                </button>
+
+                {/* Quick horizontal chips for instant switching */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {allItems.map((t) => {
+                    const Icon = t.icon;
+                    const active = activeTab === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setActiveTab(t.id)}
+                        className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-xl px-3 py-2 text-xs font-bold border transition ${
+                          active
+                            ? 'bg-[#1d5bd6] text-white border-[#1d5bd6] shadow-xs'
+                            : 'bg-white/90 text-slate-700 border-blue-200/60 hover:bg-blue-50'
+                        }`}
+                      >
+                        <Icon className={`w-3.5 h-3.5 ${active ? 'text-white' : 'text-slate-400'}`} />
+                        <span>{t.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {mobileMenuOpen && (
+                <div
+                  className="lg:hidden fixed inset-0 z-50 flex items-end bg-slate-950/45 backdrop-blur-[2px]"
+                  onClick={() => setMobileMenuOpen(false)}
+                >
+                  <div
+                    className="w-full max-h-[82vh] bg-white rounded-t-3xl shadow-2xl flex flex-col overflow-hidden"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex justify-center pt-2.5 pb-1 shrink-0">
+                      <span className="w-10 h-1 rounded-full bg-slate-300" />
+                    </div>
+                    <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
+                      <div>
+                        <h3 className="text-base font-extrabold text-slate-900">
+                          Menu Pengaturan POS
+                        </h3>
+                        <p className="text-[11px] text-slate-500">
+                          Pilih bagian yang ingin diatur
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMobileMenuOpen(false)}
+                        aria-label="Tutup menu pengaturan"
+                        className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="overflow-y-auto pos-scroll p-4 space-y-5 pb-8">
+                      {tabGroups.map((group) => (
+                        <div key={group.groupLabel} className="space-y-1.5">
+                          <p className="px-2 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                            {group.groupLabel}
+                          </p>
+                          <div className="space-y-1">
+                            {group.items.map((t) => {
+                              const Icon = t.icon;
+                              const active = activeTab === t.id;
+                              return (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveTab(t.id);
+                                    setMobileMenuOpen(false);
+                                  }}
+                                  className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-2xl border text-left transition ${
+                                    active
+                                      ? 'bg-blue-50/90 border-[#1d5bd6] ring-1 ring-[#1d5bd6]/20'
+                                      : 'bg-white border-slate-100 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div
+                                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                        active
+                                          ? 'bg-[#1d5bd6] text-white'
+                                          : 'bg-slate-100 text-slate-500'
+                                      }`}
+                                    >
+                                      <Icon className="w-5 h-5" />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p
+                                        className={`text-sm font-bold leading-tight truncate ${
+                                          active ? 'text-[#1d5bd6]' : 'text-slate-900'
+                                        }`}
+                                      >
+                                        {t.label}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                                        {t.subtitle}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  {active && (
+                                    <div className="w-6 h-6 rounded-full bg-[#1d5bd6] text-white flex items-center justify-center shrink-0">
+                                      <Check className="w-3.5 h-3.5" />
+                                    </div>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          );
+        })()}
 
         {/* Main 2-Column Settings Body: Vertical Nav Sidebar + Right Content */}
         <div className="flex flex-col lg:flex-row gap-5 items-start">

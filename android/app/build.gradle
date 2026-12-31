@@ -6,12 +6,34 @@ android {
     namespace 'com.ezpos.kasir'
     compileSdk 34
 
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId "com.ezpos.kasir"
         minSdk 24
         targetSdk 34
-        versionCode 2163
-        versionName "2.16.3"
+        versionCode 2164
+        versionName "2.16.4"
+    }
+
+    flavorDimensions "app"
+    productFlavors {
+        pos {
+            dimension "app"
+            applicationId "com.ezpos.kasir"
+            resValue "string", "app_name", "EZ POS"
+            buildConfigField "String", "START_URL", '"https://ezpos-kasir.vercel.app"'
+            buildConfigField "String", "APP_FLAVOR", '"pos"'
+        }
+        bo {
+            dimension "app"
+            applicationId "com.ezpos.kasir.bo"
+            resValue "string", "app_name", "EZ POS Owner"
+            buildConfigField "String", "START_URL", '"https://ezpos-kasir.vercel.app/backoffice"'
+            buildConfigField "String", "APP_FLAVOR", '"bo"'
+        }
     }
 
     buildTypes {
