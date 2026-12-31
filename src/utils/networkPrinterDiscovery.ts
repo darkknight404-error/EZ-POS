@@ -1,3 +1,5 @@
+import { getNativePlatformLabel, isNativeApp, scanLanNative } from './nativePrint';
+
 export interface DiscoveredPrinterHost {
   ip: string;
   port: number;
@@ -24,6 +26,32 @@ export async function discoverNetworkPrinters(options?: {
         label: item.label ? `${cleanIp}:${port} (${item.label})` : `${cleanIp}:${port}`,
       });
     }
+  }
+
+  if (isNativeApp()) {
+    const nativeScan = await scanLanNative(9100);
+    const platLabel = getNativePlatformLabel() || 'Aplikasi';
+    if (nativeScan.printers && Array.isArray(nativeScan.printers)) {
+      for (const p of nativeScan.printers) {
+        if (!p?.ip) continue;
+        const port = p.port || 9100;
+        found.set(`${p.ip}:${port}`, {
+          ip: p.ip,
+          port,
+          label: p.source ? `${p.ip}:${port} (${p.source})` : `${p.ip}:${port}`,
+        });
+      }
+    }
+    const list = Array.from(found.values());
+    return {
+      ok: nativeScan.ok || list.length > 0,
+      printers: list,
+      message:
+        list.length > 0
+          ? `Ditemukan ${list.length} printer di jaringan lokal${nativeScan.subnet ? ` (${nativeScan.subnet})` : ''} via ${platLabel}.`
+          : nativeScan.message ||
+            `Pemindaian ${platLabel} selesai${nativeScan.subnet ? ` (${nativeScan.subnet})` : ''}. Tidak ada printer port 9100 terdeteksi; pastikan printer menyala dan satu WiFi/LAN lalu ketik IP manual.`,
+    };
   }
 
   try {

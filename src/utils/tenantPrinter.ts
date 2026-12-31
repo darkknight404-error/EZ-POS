@@ -6,6 +6,7 @@ import {
   printRawViaBluetooth,
 } from './bluetoothPrinter';
 import { buildLabelStickerBytes } from './labelPrinter';
+import { getNativePlatformLabel, isNativeApp, printTcpNative } from './nativePrint';
 import { printRawViaUsb } from './usbPrinter';
 
 export const NODE_LAN_BRIDGE_SCRIPT = `// Simpan sebagai bridge-printer.mjs lalu jalankan: node bridge-printer.mjs
@@ -274,7 +275,7 @@ export async function sendBytesViaNetwork(
     }
   }
 
-  // Default: bridge mode (Node LAN Bridge -> TCP 9100)
+  // Default: Native direct TCP 9100 (Windows .msi / Android .apk) or HTTP Bridge fallback
   const { ip: ipTrimmed, port: resolvedPort } = cleanLanTarget(
     printer.ipAddress || '',
     printer.port || 9100
@@ -284,6 +285,25 @@ export async function sendBytesViaNetwork(
       status: 'failed',
       noPrinterConnected: true,
       statusMessage: formatNetworkPrinterError(printer, 'Alamat IP printer belum diisi.'),
+    };
+  }
+
+  if (isNativeApp()) {
+    const nativeRes = await printTcpNative(ipTrimmed, resolvedPort, bytes);
+    const label = getNativePlatformLabel() || 'Aplikasi';
+    if (!nativeRes.ok) {
+      return {
+        status: 'failed',
+        noPrinterConnected: false,
+        statusMessage: formatNetworkPrinterError(
+          printer,
+          nativeRes.message || `Gagal terhubung langsung ke ${ipTrimmed}:${resolvedPort}.`
+        ),
+      };
+    }
+    return {
+      status: 'sent',
+      statusMessage: `Terkirim langsung ke ${ipTrimmed}:${resolvedPort} (${label}).`,
     };
   }
 

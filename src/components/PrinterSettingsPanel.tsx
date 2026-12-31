@@ -44,6 +44,7 @@ import {
   DiscoveredPrinterHost,
   discoverNetworkPrinters,
 } from '../utils/networkPrinterDiscovery';
+import { getNativePlatformLabel, isNativeApp } from '../utils/nativePrint';
 import {
   isBluetoothModule,
   isNetworkModule,
@@ -1347,49 +1348,60 @@ export const PrinterSettingsPanel: React.FC = () => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
-                      value={modal.draft.transportMode || 'bridge'}
-                      onChange={(e) =>
-                        updateModalDraft({ transportMode: e.target.value as NetworkTransportMode })
-                      }
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold min-h-[38px]"
-                    >
-                      <option value="bridge">Print Bridge HTTP (9100)</option>
-                      <option value="epos">Epson ePOS Langsung</option>
-                      <option value="rawbt">Android RawBT</option>
-                      <option value="queue">Simpan ke Antrean</option>
-                    </select>
-                    {(modal.draft.transportMode || 'bridge') === 'bridge' && (
-                      <input
-                        type="text"
-                        value={modal.draft.bridgeUrl || 'http://localhost:9101/print'}
-                        onChange={(e) => updateModalDraft({ bridgeUrl: e.target.value })}
-                        placeholder="http://localhost:9101/print"
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono-num min-h-[38px]"
-                      />
-                    )}
-                  </div>
+                  {isNativeApp() && (modal.draft.transportMode || 'bridge') === 'bridge' ? (
+                    <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] leading-relaxed text-emerald-800">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                      <span>
+                        <strong>Cetak LAN Langsung Aktif ({getNativePlatformLabel()})</strong> — Cukup masukkan IP printer lalu klik <strong>Simpan</strong> atau <strong>Pindai IP</strong>. Tidak perlu script bridge tambahan.
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={modal.draft.transportMode || 'bridge'}
+                          onChange={(e) =>
+                            updateModalDraft({ transportMode: e.target.value as NetworkTransportMode })
+                          }
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold min-h-[38px]"
+                        >
+                          <option value="bridge">Print Bridge HTTP (9100)</option>
+                          <option value="epos">Epson ePOS Langsung</option>
+                          <option value="rawbt">Android RawBT</option>
+                          <option value="queue">Simpan ke Antrean</option>
+                        </select>
+                        {(modal.draft.transportMode || 'bridge') === 'bridge' && (
+                          <input
+                            type="text"
+                            value={modal.draft.bridgeUrl || 'http://localhost:9101/print'}
+                            onChange={(e) => updateModalDraft({ bridgeUrl: e.target.value })}
+                            placeholder="http://localhost:9101/print"
+                            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-mono-num min-h-[38px]"
+                          />
+                        )}
+                      </div>
 
-                  <p className="text-[11px] leading-relaxed text-slate-600 bg-blue-50/70 border border-blue-200/60 rounded-lg px-3 py-2">
-                    {(modal.draft.transportMode || 'bridge') === 'rawbt' ? (
-                      <>
-                        Ketik IP printer dari struk self-test (misal <strong className="font-mono-num">192.168.1.100</strong>) — tidak wajib klik Pindai IP. Mode <strong>RawBT</strong> cocok untuk HP/Tablet Android (langsung jalan dari Vercel/HTTPS).
-                      </>
-                    ) : (modal.draft.transportMode || 'bridge') === 'epos' ? (
-                      <>
-                        Ketik IP printer Epson ePOS (misal <strong className="font-mono-num">192.168.1.100</strong>). Pastikan fitur ePOS-Print aktif; pada HTTPS (Vercel) browser dapat memblokir HTTP lokal.
-                      </>
-                    ) : (modal.draft.transportMode || 'bridge') === 'queue' ? (
-                      <>
-                        Tiket disimpan ke antrean cetak lokal tanpa mengirim langsung ke jaringan.
-                      </>
-                    ) : (
-                      <>
-                        Ketik IP printer langsung dari struk self-test (misal <strong className="font-mono-num">192.168.1.100</strong>, port <strong className="font-mono-num">9100</strong>). Mode <strong>Bridge</strong> butuh script <em>bridge-printer.mjs</em> berjalan di PC/Termux pada WiFi yang sama (bisa di-copy di bagian bawah halaman ini).
-                      </>
-                    )}
-                  </p>
+                      <p className="text-[11px] leading-relaxed text-slate-600 bg-blue-50/70 border border-blue-200/60 rounded-lg px-3 py-2">
+                        {(modal.draft.transportMode || 'bridge') === 'rawbt' ? (
+                          <>
+                            Ketik IP printer dari struk self-test (misal <strong className="font-mono-num">192.168.1.100</strong>) — tidak wajib klik Pindai IP. Mode <strong>RawBT</strong> cocok untuk HP/Tablet Android (langsung jalan dari Vercel/HTTPS).
+                          </>
+                        ) : (modal.draft.transportMode || 'bridge') === 'epos' ? (
+                          <>
+                            Ketik IP printer Epson ePOS (misal <strong className="font-mono-num">192.168.1.100</strong>). Pastikan fitur ePOS-Print aktif; pada HTTPS (Vercel) browser dapat memblokir HTTP lokal.
+                          </>
+                        ) : (modal.draft.transportMode || 'bridge') === 'queue' ? (
+                          <>
+                            Tiket disimpan ke antrean cetak lokal tanpa mengirim langsung ke jaringan.
+                          </>
+                        ) : (
+                          <>
+                            Ketik IP printer langsung (misal <strong className="font-mono-num">192.168.1.100</strong>, port <strong className="font-mono-num">9100</strong>). Di browser web perlu script <em>bridge-printer.mjs</em>; atau pasang aplikasi <strong>EZ POS Windows (.msi) / Android (.apk)</strong> untuk cetak LAN langsung tanpa bridge.
+                          </>
+                        )}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
 

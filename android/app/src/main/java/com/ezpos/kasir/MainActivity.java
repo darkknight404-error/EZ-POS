@@ -1,0 +1,442 @@
+package com.ezpos.kasir;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Dialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Message;
+import android.util.Base64;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+public class MainActivity extends AppCompatActivity {
+
+    private static final String DEFAULT_SERVER_URL = "https://ez-pos-blush.vercel.app";
+    private static final int REQ_CAMERA = 1001;
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9.:-]+$");
+
+    private WebView webView;
+    private ExecutorService ioExecutor;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        ioExecutor = Executors.newCachedThreadPool();
+
+        FrameLayout root = new FrameLayout(this);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        webView = new WebView(this);
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+        root.addView(webView);
+        setContentView(root);
+
+        configureWebView(webView, true);
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView != null && webView.canGoBack()) {
+                    webView.goBack();
+                } else {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                }
+            }
+        });
+
+        webView.loadUrl(DEFAULT_SERVER_URL);
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void configureWebView(WebView target, boolean isPrimary) {
+        WebSettings settings = target.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setSupportMultipleWindows(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        String ua = settings.getUserAgentString();
+        if (ua != null) {
+            settings.setUserAgentString(ua.replace("; wv", ""));
+        }
+
+        if (isPrimary) {
+            target.addJavascriptInterface(new EzPosAndroidBridge(), "EzPosAndroidBridge");
+        }
+
+        target.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri == null) return false;
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase(Locale.ROOT) : "";
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "";
+                    boolean stayInside = isTrustedHost(host)
+                            || host.contains("accounts.google.com")
+                            || host.contains("firebaseapp.com")
+                            || host.contains("googleapis.com")
+                            || host.contains("gstatic.com");
+                    if (stayInside) {
+                        return false;
+                    }
+                }
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    return true;
+                } catch (Exception ignored) {
+                    return false;
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (!isPrimary || !request.isForMainFrame()) return;
+                String html = "<!doctype html><html lang='id'><head><meta charset='utf-8'>"
+                        + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                        + "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;"
+                        + "justify-content:center;font-family:sans-serif;background:#1d5bd6;padding:20px}"
+                        + ".card{background:#fff;border-radius:18px;padding:28px;max-width:360px;"
+                        + "width:100%;text-align:center}h2{margin:0 0 8px;color:#0f172a}"
+                        + "p{margin:0 0 20px;color:#475569;font-size:14px}"
+                        + "button{background:#1d5bd6;color:#fff;border:0;border-radius:12px;"
+                        + "padding:12px 24px;font-weight:700;font-size:14px;width:100%}</style></head>"
+                        + "<body><div class='card'><h2>Tidak Ada Koneksi</h2>"
+                        + "<p>Pastikan internet aktif untuk memuat EZ POS.</p>"
+                        + "<button onclick=\"location.href='" + DEFAULT_SERVER_URL + "'\">Coba Lagi</button>"
+                        + "</div></body></html>";
+                view.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
+            }
+        });
+
+        target.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
+                            != PackageManager.PERMISSION_GRANTED) {
+                        ActivityCompat.requestPermissions(
+                                MainActivity.this,
+                                new String[]{Manifest.permission.CAMERA},
+                                REQ_CAMERA
+                        );
+                    }
+                    request.grant(request.getResources());
+                });
+            }
+
+            @Override
+            public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+                final WebView popupWebView = new WebView(MainActivity.this);
+                configureWebView(popupWebView, false);
+
+                final Dialog popupDialog = new Dialog(MainActivity.this, android.R.style.Theme_DeviceDefault_Light_NoActionBar);
+                popupDialog.setContentView(popupWebView);
+                popupDialog.show();
+
+                popupWebView.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public void onCloseWindow(WebView window) {
+                        popupDialog.dismiss();
+                        popupWebView.destroy();
+                    }
+                });
+
+                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                transport.setWebView(popupWebView);
+                resultMsg.sendToTarget();
+                return true;
+            }
+        });
+    }
+
+    private boolean isTrustedHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        return h.equals("ez-pos-blush.vercel.app")
+                || h.endsWith(".vercel.app")
+                || h.equals("localhost")
+                || h.equals("127.0.0.1");
+    }
+
+    private boolean isTrustedUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        try {
+            Uri uri = Uri.parse(url);
+            return isTrustedHost(uri.getHost());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void postCallback(String callbackId, JSONObject payload) {
+        final String js = "window.__ezposNativeCb && window.__ezposNativeCb("
+                + JSONObject.quote(callbackId) + ", "
+                + payload.toString() + ");";
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    private static boolean isPrivateIpv4(String ip) {
+        String[] parts = ip.split("\\.");
+        if (parts.length != 4) return false;
+        try {
+            int a = Integer.parseInt(parts[0]);
+            int b = Integer.parseInt(parts[1]);
+            if (a == 10) return true;
+            if (a == 192 && b == 168) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+        return false;
+    }
+
+    private static String findLocalPrivateIp() {
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface iface = ifaces.nextElement();
+                if (!iface.isUp() || iface.isLoopback()) continue;
+                Enumeration<InetAddress> addrs = iface.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress addr = addrs.nextElement();
+                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
+                        String ip = addr.getHostAddress();
+                        if (ip != null && isPrivateIpv4(ip)) {
+                            return ip;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (ioExecutor != null) {
+            ioExecutor.shutdownNow();
+        }
+        if (webView != null) {
+            webView.destroy();
+        }
+        super.onDestroy();
+    }
+
+    public class EzPosAndroidBridge {
+
+        @JavascriptInterface
+        public String getPlatform() {
+            return "android";
+        }
+
+        @JavascriptInterface
+        public void printTcp(final String callbackId, final String rawIp, final int rawPort, final String dataBase64) {
+            runOnUiThread(() -> {
+                String currentUrl = webView != null ? webView.getUrl() : "";
+                if (!isTrustedUrl(currentUrl)) {
+                    try {
+                        JSONObject err = new JSONObject();
+                        err.put("ok", false);
+                        err.put("message", "Akses cetak ditolak untuk origin tidak dikenal.");
+                        postCallback(callbackId, err);
+                    } catch (Exception ignored) {
+                    }
+                    return;
+                }
+
+                ioExecutor.execute(() -> {
+                    JSONObject res = new JSONObject();
+                    String ip = rawIp == null ? "" : rawIp.trim()
+                            .replaceFirst("^https?://", "")
+                            .replaceFirst("/.*$", "");
+                    int port = Math.max(1, Math.min(65535, rawPort > 0 ? rawPort : 9100));
+
+                    try {
+                        if (ip.isEmpty() || ip.length() > 253 || !HOST_PATTERN.matcher(ip).matches()) {
+                            res.put("ok", false);
+                            res.put("message", "Alamat IP printer tidak valid.");
+                            postCallback(callbackId, res);
+                            return;
+                        }
+                        if (dataBase64 == null || dataBase64.isEmpty()) {
+                            res.put("ok", false);
+                            res.put("message", "Data cetak kosong.");
+                            postCallback(callbackId, res);
+                            return;
+                        }
+
+                        byte[] bytes = Base64.decode(dataBase64, Base64.DEFAULT);
+                        try (Socket socket = new Socket()) {
+                            socket.connect(new InetSocketAddress(ip, port), 4500);
+                            socket.setSoTimeout(4500);
+                            OutputStream out = socket.getOutputStream();
+                            out.write(bytes);
+                            out.flush();
+                        }
+
+                        res.put("ok", true);
+                        res.put("message", "Terkirim langsung ke " + ip + ":" + port + ".");
+                    } catch (Exception ex) {
+                        try {
+                            res.put("ok", false);
+                            String msg = ex.getMessage() != null ? ex.getMessage() : "Gagal terhubung.";
+                            res.put("message", "Gagal konek ke " + ip + ":" + port + " (" + msg + ")");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    postCallback(callbackId, res);
+                });
+            });
+        }
+
+        @JavascriptInterface
+        public void scanLan(final String callbackId, final int rawPort) {
+            runOnUiThread(() -> {
+                String currentUrl = webView != null ? webView.getUrl() : "";
+                if (!isTrustedUrl(currentUrl)) {
+                    try {
+                        JSONObject err = new JSONObject();
+                        err.put("ok", false);
+                        err.put("printers", new JSONArray());
+                        err.put("message", "Akses pemindaian ditolak.");
+                        postCallback(callbackId, err);
+                    } catch (Exception ignored) {
+                    }
+                    return;
+                }
+
+                final int port = Math.max(1, Math.min(65535, rawPort > 0 ? rawPort : 9100));
+                ioExecutor.execute(() -> {
+                    JSONObject res = new JSONObject();
+                    JSONArray foundArray = new JSONArray();
+                    try {
+                        String localIp = findLocalPrivateIp();
+                        if (localIp == null) {
+                            res.put("ok", false);
+                            res.put("printers", foundArray);
+                            res.put("message", "Tidak ada koneksi WiFi lokal terdeteksi di perangkat Android.");
+                            postCallback(callbackId, res);
+                            return;
+                        }
+
+                        String[] parts = localIp.split("\\.");
+                        String prefix = parts[0] + "." + parts[1] + "." + parts[2];
+                        String subnet = prefix + ".0/24";
+
+                        ExecutorService pool = Executors.newFixedThreadPool(24);
+                        List<Callable<String>> tasks = new ArrayList<>();
+                        for (int i = 1; i <= 254; i++) {
+                            final String candidate = prefix + "." + i;
+                            if (candidate.equals(localIp)) continue;
+                            tasks.add(() -> {
+                                try (Socket s = new Socket()) {
+                                    s.connect(new InetSocketAddress(candidate, port), 300);
+                                    return candidate;
+                                } catch (Exception ignored) {
+                                    return null;
+                                }
+                            });
+                        }
+
+                        List<String> openIps = new ArrayList<>();
+                        List<Future<String>> futures = pool.invokeAll(tasks, 12, TimeUnit.SECONDS);
+                        for (Future<String> f : futures) {
+                            try {
+                                if (!f.isCancelled()) {
+                                    String ip = f.get();
+                                    if (ip != null) openIps.add(ip);
+                                }
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        pool.shutdownNow();
+
+                        Collections.sort(openIps, Comparator.comparingInt(ip -> {
+                            String[] p = ip.split("\\.");
+                            return p.length == 4 ? Integer.parseInt(p[3]) : 0;
+                        }));
+
+                        for (String ip : openIps) {
+                            JSONObject item = new JSONObject();
+                            item.put("ip", ip);
+                            item.put("port", port);
+                            item.put("source", "WiFi Port " + port);
+                            foundArray.put(item);
+                        }
+
+                        res.put("ok", true);
+                        res.put("subnet", subnet);
+                        res.put("printers", foundArray);
+                    } catch (Exception ex) {
+                        try {
+                            res.put("ok", false);
+                            res.put("printers", foundArray);
+                            res.put("message", "Gagal memindai WiFi: " + ex.getMessage());
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    postCallback(callbackId, res);
+                });
+            });
+        }
+    }
+}
